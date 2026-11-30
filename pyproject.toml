@@ -1,0 +1,18 @@
+[project]
+name = "concert-cut"
+version = "0.1.0"
+description = "Automatically cut long concert recordings into full songs, highlights and bilingual subtitles"
+readme = "README.md"
+authors = [
+    { name = "pingxi2299", email = "105797272+pingxi2299@users.noreply.github.com" }
+]
+license = "AGPL-3.0-or-later"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+concert-cut = "concert_cut:main"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"

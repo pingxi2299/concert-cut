@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.venv/
+dist/
+build/
+*.egg-info/
+.DS_Store
+
+# 影片與輸出不進版控
+output/
+*.mp4
+*.mov
+*.m4a
+*.wav
