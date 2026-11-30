@@ -134,6 +134,17 @@ def parse_setlist(text: str) -> list[str]:
     return songs
 
 
+_COVER_SEP = re.compile(r"\s+[-–—/]\s+")
+
+
+def split_entry(entry: str) -> tuple[str, str | None]:
+    """歌單的一行 → (歌名, 原唱)。翻唱可以寫成「歌名 - 原唱」（破折號前後要有空白）。"""
+    parts = _COVER_SEP.split(entry.strip(), maxsplit=1)
+    if len(parts) == 2 and parts[0] and parts[1]:
+        return parts[0].strip(), parts[1].strip()
+    return entry.strip(), None
+
+
 def normalize(title: str) -> str:
     title = unicodedata.normalize("NFKC", title).lower()
     title = _BRACKETS.sub("", title)  # 去掉 (Korean Ver.)、[Live] 之類
@@ -162,7 +173,7 @@ def align_setlist(titles: list[str | None], setlist: list[str]) -> tuple[list[st
         if not title:
             continue
         for j in range(last_j + 1, len(setlist)):
-            if similar(title, setlist[j]):
+            if similar(title, split_entry(setlist[j])[0]):
                 anchors.append((i, j))
                 last_j = j
                 break
@@ -226,12 +237,15 @@ def identify(
     recognizer: Recognizer | None = None,
     overwrite: bool = False,
     lyrics_recognizer=None,
+    setlist_ordered: bool = True,
     log: Log = lambda _: None,
     progress: Progress = lambda *_: None,
 ) -> IdentifyReport:
     """直接修改 timeline 的歌曲段落。
 
-    recognizer：Shazam（None = 不用）；lyrics_recognizer：歌詞比對（None = 不用，需要知道歌手）。
+    recognizer：Shazam（None = 不用）；lyrics_recognizer：歌詞比對（None = 不用）。
+    setlist_ordered：歌單是否照演出順序；是的話，認不出來的歌會依順序從歌單填入，
+    不是的話歌單只當歌詞比對的候選。
     """
     songs = timeline.songs()
     report = IdentifyReport(total=len(songs))
@@ -244,7 +258,7 @@ def identify(
     if overwrite:
         for seg in songs:
             if seg.title_source in ("shazam", "lyrics", "setlist"):
-                seg.title = seg.artist = seg.title_source = None
+                seg.title = seg.artist = seg.title_source = seg.cover_of = None
     for seg in songs:
         if keep(seg):
             seg.title_source = "manual"
@@ -277,18 +291,24 @@ def identify(
             progress(n - 1, len(todo), seg.label)
             match = lyrics_recognizer.recognize(src, seg)
             if match:
-                seg.title, seg.artist, seg.title_source = match.title, lyrics_recognizer.artist, "lyrics"
+                artist = getattr(match, "artist", None) or lyrics_recognizer.artist
+                seg.title, seg.artist, seg.title_source = match.title, artist, "lyrics"
+                seg.cover_of = getattr(match, "cover_of", None)
                 report.lyrics += 1
-                log(f"  {seg.label} → {match.title}（相似度 {match.score:.0%}）")
+                where = "候選歌單" if getattr(match, "from_candidates", False) else "全部歌曲"
+                cover = f"，原唱 {seg.cover_of}" if seg.cover_of else ""
+                log(f"  {seg.label} → {match.title}（相似度 {match.score:.0%}，{where}{cover}）")
             else:
                 log(f"  {seg.label} → 沒有明確對上的歌")
         progress(len(todo), len(todo), "完成")
 
-    if setlist:
+    if setlist and setlist_ordered:
         fills, ok = align_setlist([s.title for s in songs], setlist)
         for seg, title in zip(songs, fills):
             if title and not seg.title:
-                seg.title, seg.artist, seg.title_source = title, None, "setlist"
+                name, original = split_entry(title)
+                performer = getattr(lyrics_recognizer, "artist", None)
+                seg.title, seg.artist, seg.title_source, seg.cover_of = name, performer, "setlist", original
                 report.setlist += 1
         report.setlist_mismatch = not ok
         if not ok:

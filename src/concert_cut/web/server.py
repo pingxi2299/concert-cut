@@ -21,6 +21,7 @@ from .jobs import Busy, Job, JobManager
 
 STATIC_DIR = Path(__file__).parent / "static"
 WRITE_HEADER = "x-concert-cut"
+ARTIST_REQUIRED = "請填歌手／團體（勾選不連網時可以不填）"
 
 
 # ---------- 資料模型 ----------
@@ -32,6 +33,7 @@ class SegmentIn(BaseModel):
     end: float = Field(gt=0)
     title: str | None = Field(default=None, max_length=200)
     artist: str | None = Field(default=None, max_length=200)
+    cover_of: str | None = Field(default=None, max_length=200)
     title_source: Literal["shazam", "lyrics", "setlist", "manual"] | None = None
 
     @model_validator(mode="after")
@@ -63,6 +65,13 @@ class AnalyzeIn(BaseModel):
     setlist: str | None = Field(default=None, max_length=20000)
     online: bool = True
     artist: str | None = Field(default=None, max_length=200)
+    setlist_ordered: bool | None = None
+
+    @model_validator(mode="after")
+    def _artist_required(self) -> "AnalyzeIn":
+        if self.online and not (self.artist or "").strip():
+            raise ValueError(ARTIST_REQUIRED)
+        return self
 
 
 class RenderIn(BaseModel):
@@ -76,6 +85,7 @@ class IdentifyIn(BaseModel):
     online: bool = True
     overwrite: bool = False
     artist: str | None = Field(default=None, max_length=200)
+    setlist_ordered: bool | None = None
 
 
 class ProjectSummary(BaseModel):
@@ -154,7 +164,9 @@ def create_app(output_root: Path) -> FastAPI:
         ]
         setlist = project / "setlist.txt"
         data["setlist"] = setlist.read_text(encoding="utf-8") if setlist.exists() else ""
-        data["artist"] = pipeline.load_meta(project).get("artist", "")
+        meta = pipeline.load_meta(project)
+        data["artist"] = meta.get("artist", "")
+        data["setlist_ordered"] = meta.get("setlist_ordered", True)
         return data
 
     @api.put("/projects/{name}/timeline")
@@ -172,6 +184,7 @@ def create_app(output_root: Path) -> FastAPI:
                     s.kind, s.start, s.end,
                     title=(s.title or None),
                     artist=(s.artist or None) if s.title else None,
+                    cover_of=(s.cover_of or None) if s.title else None,
                     title_source=s.title_source if s.title else None,
                 )
                 for s in body.segments
@@ -227,12 +240,10 @@ def create_app(output_root: Path) -> FastAPI:
         )
 
         def run(job: Job):
-            def progress(d, t, label=""):
-                job.done, job.total, job.label = d, t, label
-
             tl_path = pipeline.analyze(
-                video, output_root, params, reclassify=body.reclassify, log=job.log.append, progress=progress,
+                video, output_root, params, reclassify=body.reclassify, log=job.add_log, progress=job.progress,
                 setlist_text=body.setlist, online=body.online, artist=body.artist,
+                setlist_ordered=body.setlist_ordered,
             )
             return {"project": tl_path.parent.name}
 
@@ -247,11 +258,8 @@ def create_app(output_root: Path) -> FastAPI:
             raise HTTPException(404, "原始影片不見了")
 
         def run(job: Job):
-            def progress(d, t, label=""):
-                job.done, job.total, job.label = d, t, label
-
             outputs = pipeline.render(
-                project / "timeline.json", body.indices, pad=body.pad, copy=body.copy_streams, progress=progress
+                project / "timeline.json", body.indices, pad=body.pad, copy=body.copy_streams, progress=job.progress
             )
             return {"outputs": [str(p) for p in outputs]}
 
@@ -261,17 +269,25 @@ def create_app(output_root: Path) -> FastAPI:
     def start_identify(project: ProjectDir, body: IdentifyIn) -> dict:
         if not Path(Timeline.load(project / "timeline.json").source).is_file():
             raise HTTPException(404, "原始影片不見了")
+        saved = pipeline.load_meta(project).get("artist", "")
+        if body.online and not ((body.artist or "").strip() or saved):
+            raise HTTPException(422, ARTIST_REQUIRED)
 
         def run(job: Job):
-            def progress(d, t, label=""):
-                job.done, job.total, job.label = d, t, label
-
             return pipeline.identify(
                 project / "timeline.json", setlist_text=body.setlist, online=body.online,
-                overwrite=body.overwrite, log=job.log.append, progress=progress, artist=body.artist,
+                overwrite=body.overwrite, log=job.add_log, progress=job.progress, artist=body.artist,
+                setlist_ordered=body.setlist_ordered,
             )
 
         return _start(jobs, "identify", run, project=project.name)
+
+    @api.post("/jobs/{job_id}/cancel")
+    def cancel_job(job_id: str) -> dict:
+        job = jobs.cancel(job_id)
+        if job is None:
+            raise HTTPException(404, "找不到這個工作")
+        return job.snapshot()
 
     @api.get("/jobs/current")
     def current_job() -> dict | None:

@@ -43,6 +43,7 @@ def analyze(
     setlist_text: str | None = None,
     online: bool = True,
     artist: str | None = None,
+    setlist_ordered: bool | None = None,
 ) -> Path:
     """分析影片並寫出 timeline.json，接著辨識歌名，回傳 timeline.json 的路徑。"""
     video = video.expanduser().resolve()
@@ -84,7 +85,10 @@ def analyze(
         shutil.copy(tl_path, tl_path.with_suffix(".json.bak"))
         log("舊的 timeline.json 已備份成 timeline.json.bak")
     tl.save(tl_path)
-    identify(tl_path, setlist_text=setlist_text, online=online, artist=artist, log=log, progress=progress)
+    identify(
+        tl_path, setlist_text=setlist_text, online=online, artist=artist,
+        setlist_ordered=setlist_ordered, log=log, progress=progress,
+    )
     return tl_path
 
 
@@ -108,6 +112,7 @@ def identify(
     log: Log = _noop_log,
     progress: Progress = _noop_progress,
     artist: str | None = None,
+    setlist_ordered: bool | None = None,
 ) -> dict:
     """辨識歌名並存回 timeline.json。
 
@@ -124,6 +129,10 @@ def identify(
     if artist is not None:
         save_meta(timeline_path.parent, artist=artist.strip())
     artist = (artist if artist is not None else load_meta(timeline_path.parent).get("artist", "")).strip()
+    if setlist_ordered is not None:
+        save_meta(timeline_path.parent, setlist_ordered=setlist_ordered)
+    else:
+        setlist_ordered = load_meta(timeline_path.parent).get("setlist_ordered", True)
 
     tl = Timeline.load(timeline_path)
     if not tl.songs():
@@ -134,17 +143,21 @@ def identify(
 
     recognizer = ShazamRecognizer() if online else None
     lyrics = None
-    if online and artist:
+    if online and (artist or setlist):
         from .lyricsid import LyricsRecognizer
 
         try:
-            lyrics = LyricsRecognizer(artist, log=log, progress=progress)
-        except Exception as exc:  # 抓不到歌詞清單：跳過這一步，不影響其他方法
-            log(f"⚠️ 抓不到 {artist} 的歌詞（{exc}），跳過歌詞比對")
+            lyrics = LyricsRecognizer(artist or None, setlist or None, log=log, progress=progress)
+        except Exception as exc:  # 抓不到歌詞：跳過這一步，不影響其他方法
+            log(f"⚠️ 抓不到歌詞（{exc}），跳過歌詞比對")
     try:
         report = run_identify(
-            tl, setlist or None, recognizer, overwrite=overwrite, lyrics_recognizer=lyrics, log=log, progress=progress
+            tl, setlist or None, recognizer, overwrite=overwrite, lyrics_recognizer=lyrics,
+            setlist_ordered=setlist_ordered, log=log, progress=progress,
         )
+    except BaseException:
+        tl.save(timeline_path)  # 被取消或出錯：已經認出的歌名先存起來
+        raise
     finally:
         if recognizer is not None:
             recognizer.close()

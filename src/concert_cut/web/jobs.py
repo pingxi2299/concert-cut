@@ -9,7 +9,11 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-Status = Literal["running", "done", "error"]
+Status = Literal["running", "done", "error", "cancelled"]
+
+
+class JobCancelled(Exception):
+    """使用者按了取消：在下一個檢查點中止工作。"""
 
 
 @dataclass
@@ -24,6 +28,24 @@ class Job:
     log: list[str] = field(default_factory=list)
     result: Any = None
     error: str | None = None
+    cancel_event: threading.Event = field(default_factory=threading.Event, repr=False)
+
+    @property
+    def cancel_requested(self) -> bool:
+        return self.cancel_event.is_set()
+
+    def check(self) -> None:
+        if self.cancel_event.is_set():
+            raise JobCancelled()
+
+    def progress(self, done: int, total: int, label: str = "") -> None:
+        """給工作回報進度用；同時是取消的檢查點。"""
+        self.done, self.total, self.label = done, total, label
+        self.check()
+
+    def add_log(self, message: str) -> None:
+        self.log.append(message)
+        self.check()
 
     def snapshot(self) -> dict:
         return {
@@ -35,6 +57,7 @@ class Job:
             "log": list(self.log[-50:]),
             "result": self.result,
             "error": self.error,
+            "cancel_requested": self.cancel_requested,
         }
 
 
@@ -67,10 +90,19 @@ class JobManager:
             try:
                 job.result = fn(job)
                 job.status = "done"
+            except JobCancelled:
+                job.log.append("已取消")
+                job.status = "cancelled"
             except Exception as exc:  # 任何錯誤都要回報到網頁上
                 job.error = str(exc) or exc.__class__.__name__
                 job.log.append(traceback.format_exc(limit=3))
                 job.status = "error"
 
         threading.Thread(target=run, daemon=True).start()
+        return job
+
+    def cancel(self, job_id: str) -> Job | None:
+        job = self._jobs.get(job_id)
+        if job is not None and job.status == "running":
+            job.cancel_event.set()
         return job

@@ -26,7 +26,13 @@ def _resolve_timeline(path: Path) -> Path:
     return path / "timeline.json" if path.is_dir() else path
 
 
+ARTIST_REQUIRED = "請用 --artist 指定歌手／團體（用來比對歌詞、辨識歌名）；不連網時可以加 --no-online 略過"
+
+
 def cmd_analyze(args: argparse.Namespace) -> int:
+    if not args.no_online and not (args.artist or "").strip():
+        print(f"❌ {ARTIST_REQUIRED}", file=sys.stderr)
+        return 2
     video = Path(args.video).expanduser().resolve()
     info = media.probe(video)
     print(f"🎬 {video.name}  {format_time(info.duration)}  {info.width}x{info.height} {info.codec}")
@@ -50,6 +56,7 @@ def cmd_analyze(args: argparse.Namespace) -> int:
         setlist_text=_read_setlist(args.setlist),
         online=not args.no_online,
         artist=args.artist,
+        setlist_ordered=False if args.setlist_unordered else None,
     )
     tl = Timeline.load(tl_path)
     print()
@@ -76,6 +83,10 @@ def _read_setlist(path: str | None) -> str | None:
 
 def cmd_identify(args: argparse.Namespace) -> int:
     tl_path = _resolve_timeline(Path(args.timeline).expanduser())
+    saved = pipeline.load_meta(tl_path.parent).get("artist", "")
+    if not args.no_online and not ((args.artist or "").strip() or saved):
+        print(f"❌ {ARTIST_REQUIRED}", file=sys.stderr)
+        return 2
     report = pipeline.identify(
         tl_path,
         setlist_text=_read_setlist(args.setlist),
@@ -84,12 +95,15 @@ def cmd_identify(args: argparse.Namespace) -> int:
         log=lambda m: print(f"   {m}"),
         progress=_bar,
         artist=args.artist,
+        setlist_ordered=False if args.setlist_unordered else (True if args.setlist_ordered else None),
     )
     tl = Timeline.load(tl_path)
     print()
     for seg in tl.songs():
         src = {"shazam": "Shazam", "lyrics": "歌詞", "setlist": "歌單", "manual": "手動"}.get(seg.title_source or "", "")
         name = (seg.title or "（沒有歌名）") + (f" — {seg.artist}" if seg.artist else "")
+        if seg.cover_of:
+            name += f"（原唱 {seg.cover_of}）"
         print(f"🎵 {seg.label:<10} {format_time(seg.start):>9}  {name}  {f'[{src}]' if src else ''}")
     if report.get("missing"):
         print(f"\n💡 還有 {len(report['missing'])} 首沒有歌名：可以用 --setlist 提供歌單，或在 concert-cut ui 裡直接輸入。")
@@ -133,7 +147,8 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--reclassify", action="store_true", help="忽略快取，重跑音訊模型")
     a.add_argument("--setlist", help="歌單檔（每行一首），用來填入 Shazam 認不出來的歌名")
     a.add_argument("--no-online", action="store_true", help="不連網（不使用 Shazam 和歌詞比對）")
-    a.add_argument("--artist", help="歌手／團體名稱：用歌詞比對辨識歌名（現場版比 Shazam 準）")
+    a.add_argument("--artist", help="歌手／團體名稱（必填，除非 --no-online）：用歌詞比對辨識歌名")
+    a.add_argument("--setlist-unordered", action="store_true", help="歌單不照順序（只當候選，可以多放可能會唱的歌）")
     d = SegmentParams()
     a.add_argument("--music-threshold", type=float, default=d.music_threshold, help="音樂分數門檻")
     a.add_argument("--speech-threshold", type=float, default=d.speech_threshold, help="講話分數門檻")
@@ -150,6 +165,9 @@ def build_parser() -> argparse.ArgumentParser:
     i.add_argument("--setlist", help="歌單檔（每行一首）；沒給時沿用專案裡上次存的 setlist.txt")
     i.add_argument("--no-online", action="store_true", help="不連網，只用歌單")
     i.add_argument("--artist", help="歌手／團體名稱：用歌詞比對辨識；沒給時沿用專案上次存的")
+    order = i.add_mutually_exclusive_group()
+    order.add_argument("--setlist-unordered", action="store_true", help="歌單不照順序（只當候選，可以多放可能會唱的歌）")
+    order.add_argument("--setlist-ordered", action="store_true", help="歌單照演出順序（預設；認不出來的依序填入）")
     i.add_argument("--overwrite", action="store_true", help="重新辨識之前自動填入的歌名（手動輸入的永遠保留）")
     i.set_defaults(func=cmd_identify)
 

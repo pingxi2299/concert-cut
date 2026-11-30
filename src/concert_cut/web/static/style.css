@@ -96,9 +96,12 @@ input:focus-visible, select:focus-visible, .btn:focus-visible { outline: 2px sol
 .home-card { width: min(640px, 100%); }
 .home h1 { font-size: 34px; line-height: 1.25; margin: 0 0 12px; letter-spacing: .5px; }
 .home .sub { color: var(--muted); margin: 0 0 28px; font-size: 15px; }
-.pick-row { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
-.or { color: var(--muted); font-size: 13px; }
-.path-row { display: flex; gap: 8px; }
+.home-form { display: flex; flex-direction: column; }
+.home-form .field-label { margin-top: 4px; }
+.home-form #analyze-btn { align-self: flex-start; margin-top: 6px; }
+.path-row { display: flex; gap: 8px; margin-bottom: 14px; }
+.req { color: var(--song); font-size: 11px; margin-left: 4px; }
+.artist-hint { margin: -6px 0 14px; }
 .path-row input { flex: 1; font-family: var(--mono); font-size: 13px; }
 .advanced { margin-top: 18px; color: var(--muted); }
 .advanced summary { cursor: pointer; font-size: 13px; }
@@ -169,8 +172,10 @@ input:focus-visible, select:focus-visible, .btn:focus-visible { outline: 2px sol
 .badge.src-shazam { color: #7fb8ff; border-color: #7fb8ff55; }
 .badge.src-setlist { color: var(--amber); border-color: #ffb54755; }
 .badge.src-lyrics { color: #b48cff; border-color: #b48cff55; }
+.row .cover { color: var(--muted); font-family: var(--font); white-space: nowrap; }
 input.wide { width: 100%; margin-bottom: 12px; }
 #home-artist { margin-top: 4px; }
+.home-ordered { display: flex; margin-top: 8px; }
 .counts .warn { color: var(--amber); }
 textarea {
   font: 13px/1.5 var(--font); color: var(--text); background: var(--bg);
@@ -253,7 +258,7 @@ textarea {
 .job-meta { font: 12px var(--mono); color: var(--muted); margin-top: 8px; min-height: 18px; }
 .job-log { font: 12px var(--mono); color: var(--muted); background: var(--bg); border-radius: 8px; padding: 10px; max-height: 160px; overflow: auto; white-space: pre-wrap; margin: 14px 0 0; }
 .job-log:empty { display: none; }
-#job-close { margin-top: 14px; }
+#job-cancel:disabled { opacity: .6; }
 .eq { display: flex; gap: 4px; align-items: flex-end; height: 26px; }
 .eq i { width: 5px; background: var(--song); border-radius: 2px; animation: eq 1s ease-in-out infinite; }
 .eq i:nth-child(2) { animation-delay: -.2s; background: var(--amber); }

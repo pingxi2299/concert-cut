@@ -116,13 +116,21 @@ function showHome() {
   document.title = "concert-cut";
 }
 
+// 首頁：影片路徑和歌手都填了（或勾了不連網）才能開始分析
+function homeReady() {
+  const path = $("path-input").value.trim();
+  const artistOk = $("home-artist").value.trim() || $("p-offline").checked;
+  $("analyze-btn").disabled = !(path && artistOk);
+  return !$("analyze-btn").disabled;
+}
+
 async function pickFile() {
   try {
     const { path } = await api("/api/pick", { method: "POST" });
     if (path) {
       $("path-input").value = path;
-      $("analyze-btn").disabled = false;
-      startAnalyze(path);
+      if (homeReady()) startAnalyze(path);
+      else $("home-artist").focus(); // 還沒填歌手：先填再按開始分析
     }
   } catch (e) {
     toast(e.message, "error");
@@ -146,6 +154,7 @@ async function startAnalyze(path) {
     max_mc_gap: parseFloat($("p-mcgap").value),
     setlist: $("home-setlist").value.trim() || null,
     artist: $("home-artist").value.trim() || null,
+    setlist_ordered: $("home-ordered").checked,
     online: !$("p-offline").checked,
   };
   try {
@@ -161,6 +170,21 @@ async function followJobOverlay(job, title, failTitle) {
   const overlay = $("job-overlay");
   overlay.hidden = false;
   $("job-close").hidden = true;
+  const cancelBtn = $("job-cancel");
+  cancelBtn.hidden = false;
+  cancelBtn.disabled = !!job.cancel_requested;
+  cancelBtn.textContent = job.cancel_requested ? "取消中…" : "取消";
+  cancelBtn.onclick = async () => {
+    cancelBtn.disabled = true;
+    cancelBtn.textContent = "取消中…（等目前這首處理完）";
+    try {
+      await api(`/api/jobs/${job.id}/cancel`, { method: "POST" });
+    } catch (e) {
+      toast(e.message, "error");
+      cancelBtn.disabled = false;
+      cancelBtn.textContent = "取消";
+    }
+  };
   $("job-title").textContent = title;
   $("job-fill").style.width = "0";
   document.querySelector(".eq").classList.remove("stopped");
@@ -171,7 +195,9 @@ async function followJobOverlay(job, title, failTitle) {
     $("job-log").textContent = j.log.join("\n");
   });
   document.querySelector(".eq").classList.add("stopped");
-  if (final.status === "done") {
+  cancelBtn.hidden = true;
+  cancelBtn.onclick = null;
+  if (final.status === "done" || final.status === "cancelled") {
     overlay.hidden = true;
   } else {
     $("job-title").textContent = failTitle;
@@ -183,6 +209,11 @@ async function followJobOverlay(job, title, failTitle) {
 
 async function followAnalyzeJob(job) {
   const final = await followJobOverlay(job, `分析中：${job.project || ""}`, "分析失敗");
+  if (final.status === "cancelled") {
+    toast("已取消分析");
+    await loadProjects();
+    return;
+  }
   if (final.status === "done") {
     await loadProjects();
     const target = final.result.project;
@@ -200,11 +231,20 @@ async function followAnalyzeJob(job) {
 function openIdentifyDialog() {
   $("setlist-input").value = S.project?.setlist || "";
   $("artist-input").value = S.project?.artist || "";
+  $("id-ordered").checked = S.project?.setlist_ordered ?? true;
+  identifyReady();
   $("identify-dialog").hidden = false;
-  $("setlist-input").focus();
+  ($("artist-input").value.trim() ? $("setlist-input") : $("artist-input")).focus();
+}
+
+function identifyReady() {
+  const ok = $("artist-input").value.trim() || !$("id-online").checked;
+  $("identify-start").disabled = !ok;
+  return !!ok;
 }
 
 async function startIdentify() {
+  if (!identifyReady()) return $("artist-input").focus();
   $("identify-dialog").hidden = true;
   if (!(await save())) return;
   try {
@@ -215,6 +255,7 @@ async function startIdentify() {
         online: $("id-online").checked,
         overwrite: $("id-overwrite").checked,
         artist: $("artist-input").value.trim(),
+        setlist_ordered: $("id-ordered").checked,
       }),
     });
     await followIdentifyJob(job);
@@ -225,6 +266,11 @@ async function startIdentify() {
 
 async function followIdentifyJob(job) {
   const final = await followJobOverlay(job, "辨識歌名中…", "辨識失敗");
+  if (final.status === "cancelled") {
+    if (S.name === job.project) await openProject(S.name);
+    toast("已取消辨識。已經認出的歌名有保留");
+    return;
+  }
   if (final.status !== "done") return;
   if (S.name === job.project) await openProject(S.name);
   const r = final.result || {};
@@ -260,7 +306,7 @@ async function openProject(name) {
   S.project = data;
   S.segs = data.segments.map((s) => ({
     kind: s.kind, start: s.start, end: s.end, title: s.title || "", label: s.label, exp: s.kind === "song",
-    artist: s.artist || "", source: s.title_source || null,
+    artist: s.artist || "", source: s.title_source || null, cover_of: s.cover_of || "",
   }));
   S.selected = -1;
   S.undo = [];
@@ -432,6 +478,7 @@ async function save() {
         segments: S.segs.map((s) => ({
           kind: s.kind, start: s.start, end: s.end, title: s.title || null,
           artist: s.artist || null, title_source: s.title ? s.source : null,
+          cover_of: s.cover_of || null,
         })),
       }),
     });
@@ -525,6 +572,7 @@ function renderRows() {
           seg.title = e.target.value.trim();
           seg.source = seg.title ? "manual" : null;
           seg.artist = "";
+          seg.cover_of = "";
         }),
         onkeydown: (e) => { if (e.key === "Enter" || e.key === "Escape") e.target.blur(); },
       });
@@ -549,6 +597,7 @@ function renderRows() {
           el("span", { textContent: `${fmt(s.start, true)} – ${fmt(s.end, true)}` }),
           el("span", { textContent: `${((s.end - s.start) / 60).toFixed(1)} 分` }),
           s.artist ? el("span", { class: "artist", textContent: s.artist, title: s.artist }) : null,
+          s.cover_of ? el("span", { class: "cover", textContent: `原唱 ${s.cover_of}`, title: "翻唱" }) : null,
           s.title && s.source ? el("span", {
             class: `badge src-${s.source}`,
             textContent: { shazam: "Shazam", lyrics: "歌詞", setlist: "歌單", manual: "手動" }[s.source],
@@ -760,12 +809,16 @@ function bind() {
   $("new-btn").addEventListener("click", () => (location.hash = ""));
   $("project-select").addEventListener("change", (e) => (location.hash = `#/p/${encodeURIComponent(e.target.value)}`));
   $("pick-btn").addEventListener("click", pickFile);
-  $("path-input").addEventListener("input", (e) => ($("analyze-btn").disabled = !e.target.value.trim()));
+  for (const id of ["path-input", "home-artist", "p-offline"]) $(id).addEventListener("input", homeReady);
+  $("p-offline").addEventListener("change", homeReady);
   $("analyze-form").addEventListener("submit", (e) => {
     e.preventDefault();
+    if (!homeReady()) return $("home-artist").focus();
     const p = $("path-input").value.trim().replace(/^['"]|['"]$/g, "");
-    if (p) startAnalyze(p);
+    startAnalyze(p);
   });
+  for (const id of ["artist-input", "id-online"]) $(id).addEventListener("input", identifyReady);
+  $("id-online").addEventListener("change", identifyReady);
   $("job-close").addEventListener("click", () => ($("job-overlay").hidden = true));
   $("identify-btn").addEventListener("click", openIdentifyDialog);
   $("identify-cancel").addEventListener("click", () => ($("identify-dialog").hidden = true));

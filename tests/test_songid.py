@@ -131,3 +131,27 @@ def test_overwrite_redoes_auto_titles_but_keeps_manual(timeline):
     identify(timeline, None, rec, overwrite=True)
     titles = [s.title for s in timeline.songs()]
     assert titles == ["Shopper", "Shopper", "我自己打的"]
+
+
+@pytest.mark.parametrize("entry,expected", [
+    ("Butterfly - Crying Nut", ("Butterfly", "Crying Nut")),
+    ("Butterfly – Crying Nut", ("Butterfly", "Crying Nut")),
+    ("Butterfly / Crying Nut", ("Butterfly", "Crying Nut")),
+    ("HOT-ISSUE", ("HOT-ISSUE", None)),  # 沒有空白的連字號是歌名的一部分
+    ("Zombie", ("Zombie", None)),
+])
+def test_split_entry(entry, expected):
+    assert songid.split_entry(entry) == expected
+
+
+def test_setlist_fill_with_cover(timeline):
+    identify(timeline, ["Love wins all", "Butterfly - Crying Nut", "我自己打的"], None)
+    song = timeline.songs()[1]
+    assert (song.title, song.cover_of, song.title_source) == ("Butterfly", "Crying Nut", "setlist")
+
+
+def test_cover_entry_anchors_by_title(timeline):
+    timeline.songs()[0].title = "Butterfly"
+    timeline.songs()[0].title_source = "manual"
+    fills, ok = align_setlist(["Butterfly", None, "我自己打的"], ["Butterfly - Crying Nut", "Shopper", "我自己打的"])
+    assert fills == [None, "Shopper", None] and ok

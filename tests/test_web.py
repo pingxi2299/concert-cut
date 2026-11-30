@@ -109,8 +109,24 @@ def test_render_rejects_bad_index(client):
 
 
 def test_analyze_missing_file(client):
-    r = client.post("/api/analyze", json={"path": "/nope/missing.mp4"}, headers=H)
+    r = client.post("/api/analyze", json={"path": "/nope/missing.mp4", "artist": "DAY6"}, headers=H)
     assert r.status_code == 404
+
+
+def test_analyze_requires_artist_unless_offline(client):
+    r = client.post("/api/analyze", json={"path": "/nope/missing.mp4"}, headers=H)
+    assert r.status_code == 422 and "歌手" in r.text
+    r = client.post("/api/analyze", json={"path": "/nope/missing.mp4", "artist": "  "}, headers=H)
+    assert r.status_code == 422
+    r = client.post("/api/analyze", json={"path": "/nope/missing.mp4", "online": False}, headers=H)
+    assert r.status_code == 404  # 不連網：不用歌手，過了驗證才發現檔案不存在
+
+
+def test_identify_requires_artist_unless_saved_or_offline(client, tmp_path):
+    r = client.post("/api/projects/show/identify", json={"online": True}, headers=H)
+    assert r.status_code == 422
+    (tmp_path / "out" / "show" / "project.json").write_text('{"artist": "DAY6"}')
+    assert client.get("/api/projects/show").json()["artist"] == "DAY6"
 
 
 def test_identify_with_setlist_offline(client):
@@ -137,3 +153,33 @@ def test_save_keeps_artist_and_source(client):
     segs = client.put("/api/projects/show/timeline", json=body, headers=H).json()["segments"]
     assert (segs[0]["artist"], segs[0]["title_source"]) == ("Y", "manual")
     assert segs[1]["artist"] is None
+
+
+def test_job_cancel():
+    import threading
+
+    from concert_cut.web.jobs import JobManager
+
+    jobs = JobManager()
+    started = threading.Event()
+
+    def work(job):
+        for i in range(1000):
+            started.set()
+            job.progress(i, 1000)
+            time.sleep(0.01)
+        return "finished"
+
+    job = jobs.start("identify", work)
+    started.wait(1)
+    jobs.cancel(job.id)
+    for _ in range(100):
+        if job.status != "running":
+            break
+        time.sleep(0.02)
+    assert job.status == "cancelled" and job.result is None
+    assert jobs.start("analyze", lambda j: "ok")  # 取消後可以開始新工作
+
+
+def test_cancel_endpoint(client):
+    assert client.post("/api/jobs/nope/cancel", headers=H).status_code == 404

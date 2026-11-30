@@ -19,7 +19,8 @@ class Segment:
     end: float  # 秒
     label: str = ""  # 例如 song_01、mc_01
     title: str | None = None  # 歌名
-    artist: str | None = None  # 歌手（Shazam 辨識到時填入）
+    artist: str | None = None  # 歌手（辨識到時填入）
+    cover_of: str | None = None  # 翻唱時的原唱
     title_source: TitleSource | None = None  # 歌名從哪來：shazam / lyrics / setlist / manual
 
     @property
@@ -77,6 +78,7 @@ class Timeline:
                 label=s.get("label", ""),
                 title=s.get("title"),
                 artist=s.get("artist"),
+                cover_of=s.get("cover_of"),
                 title_source=s.get("title_source"),
             )
             for s in data["segments"]

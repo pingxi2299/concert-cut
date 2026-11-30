@@ -37,3 +37,10 @@ def test_roundtrip_and_labels(tmp_path):
     assert (loaded.segments[2].artist, loaded.segments[2].title_source) == ("IU", "shazam")
     assert [(s.kind, s.start, s.end) for s in loaded.segments] == [(s.kind, s.start, s.end) for s in tl.segments]
     assert len(loaded.songs()) == 2
+
+
+def test_cli_requires_artist(tmp_path, capsys):
+    from concert_cut.cli import main
+
+    assert main(["analyze", str(tmp_path / "x.mp4")]) == 2
+    assert "--artist" in capsys.readouterr().err
