@@ -39,9 +39,16 @@ def render_segments(
     pad: float = 2.0,
     copy: bool = False,
     progress=None,
+    burn: bool = False,
 ) -> list[Path]:
+    """輸出指定段落；有歌詞字幕時，旁邊一起放 .srt，burn=True 時把字幕燒進畫面。"""
+    import tempfile
+
+    from .subtitles import SubtitleStore, to_srt
+
     src = Path(timeline.source)
     info = media.probe(src)
+    sub_lines = SubtitleStore(out_dir).lines()
     outputs: list[Path] = []
     for n, i in enumerate(indices, start=1):
         seg = timeline.segments[i]
@@ -50,7 +57,22 @@ def render_segments(
             progress(n - 1, len(indices), dst.name)
         start = max(0.0, seg.start - pad)
         end = min(info.duration, seg.end + pad)
-        media.cut(src, dst, start, end, info, copy=copy)
+        srt = to_srt(sub_lines, start, end) if sub_lines else ""
+        srt_path = dst.with_suffix(".srt")
+        if srt:
+            srt_path.parent.mkdir(parents=True, exist_ok=True)
+            srt_path.write_text(srt, encoding="utf-8")
+        elif srt_path.exists():
+            srt_path.unlink()  # 之前輸出過、現在沒有字幕了
+        if burn and srt:
+            from .burn import build_overlay
+
+            with tempfile.TemporaryDirectory() as tmp:
+                w, h = info.display_size
+                listing = build_overlay(sub_lines, start, end, w, h, Path(tmp))
+                media.cut(src, dst, start, end, info, copy=False, overlay=listing)
+        else:
+            media.cut(src, dst, start, end, info, copy=copy)
         outputs.append(dst)
     if progress:
         progress(len(indices), len(indices), "完成")

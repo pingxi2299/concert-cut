@@ -176,6 +176,7 @@ def render(
     pad: float = 2.0,
     copy: bool = False,
     progress: Progress = _noop_progress,
+    burn: bool = False,
 ) -> list[Path]:
     """輸出指定段落（timeline.segments 的索引）；indices=None 時輸出全部歌曲。"""
     from .render import render_segments
@@ -183,4 +184,114 @@ def render(
     tl = Timeline.load(timeline_path)
     if indices is None:
         indices = [i for i, s in enumerate(tl.segments) if s.kind == "song"]
-    return render_segments(tl, timeline_path.parent, indices, pad=pad, copy=copy, progress=progress)
+    return render_segments(tl, timeline_path.parent, indices, pad=pad, copy=copy, progress=progress, burn=burn)
+
+
+def make_subtitles(
+    timeline_path: Path,
+    labels: list[str] | None = None,
+    translator: str = "auto",
+    whisper_fallback: bool = False,
+    redo: bool = False,
+    log: Log = _noop_log,
+    progress: Progress = _noop_progress,
+) -> dict:
+    """幫歌曲產生歌詞字幕：抓有時間的歌詞 → 對齊到現場版 → 翻譯，存進 subtitles.json。
+
+    歌詞來源順序：專案 lyrics/ 資料夾裡你放的檔案 → LRCLIB →（whisper_fallback 時）直接用聽寫內容。
+    """
+    from .lyricsid import WHISPER_MODEL, cached_aliases, clip_audio
+    from .subtitles import (
+        SongSubtitles, SubLine, SubtitleStore, align, detect_language, fetch_synced_lyrics,
+        find_user_lyrics, parse_lyrics, transcribe_words,
+    )
+    from .translate import TranslateError, get_translator
+
+    project = timeline_path.parent
+    tl = Timeline.load(timeline_path)
+    src = Path(tl.source)
+    artist = load_meta(project).get("artist", "")
+    aliases = cached_aliases(artist) if artist else []
+    songs = [s for s in tl.songs() if not labels or s.label in labels]
+    store = SubtitleStore(project)
+    report: dict = {"done": [], "missing": [], "skipped": [], "translator": None, "warnings": []}
+
+    tr = None
+    try:
+        tr = get_translator(translator)
+    except TranslateError as exc:
+        log(f"⚠️ {exc}；這次只有原文字幕")
+    if tr is None and translator != "none":
+        log("沒有可用的翻譯（Claude Code 或 DeepL），只產生原文字幕")
+    report["translator"] = tr.name if tr else None
+
+    def translate(song: SongSubtitles) -> None:
+        if not tr or song.language == "zh" or not song.lines:
+            return
+        try:
+            texts = tr.translate([l.text for l in song.lines], song.language)
+        except TranslateError as exc:
+            log(f"  ⚠️ {song.label} 翻譯失敗：{exc}")
+            report["warnings"].append(f"{song.label} 翻譯失敗")
+            return
+        for line, t in zip(song.lines, texts):
+            line.translation = t or None
+        song.translator = tr.name
+
+    for n, seg in enumerate(songs):
+        progress(n, len(songs), seg.label)
+        name = f"{seg.label}" + (f"「{seg.title}」" if seg.title else "")
+        existing = store.find(seg.start, seg.end)
+        if existing and not redo:
+            if tr and existing.language != "zh" and any(l.translation is None for l in existing.lines):
+                translate(existing)
+                store.save()
+                log(f"  {name}：補上翻譯")
+            else:
+                log(f"  {name}：已經有字幕，略過（要重做請勾選「重新產生」）")
+            report["skipped"].append(seg.label)
+            continue
+
+        text, source = None, None
+        user = find_user_lyrics(project, seg.label, seg.title)
+        if user:
+            text, source = user, "file"
+        elif seg.title:
+            found = fetch_synced_lyrics(seg.title, aliases or ([artist] if artist else []), seg.cover_of)
+            if found:
+                text, source = found[0], "lrclib"
+        lines = parse_lyrics(text) if text else []
+        if not lines and not whisper_fallback:
+            why = "沒有歌名" if not seg.title else "找不到歌詞"
+            log(f"  {name}：{why}，跳過。可以把歌詞放到 lyrics/{seg.label}.lrc（或 .txt）")
+            report["missing"].append(seg.label)
+            continue
+
+        language = detect_language(lines) if lines else None
+        log(f"  {name}：聽寫中……")
+        words, tsegs = transcribe_words(clip_audio(src, seg.start, seg.duration), language, WHISPER_MODEL)
+        progress(n, len(songs), seg.label)  # 取消的檢查點
+        sub_lines, ratio = align(lines, words, seg.start, seg.end) if lines else ([], 0.0)
+        if not sub_lines:
+            if not whisper_fallback:
+                log(f"  ⚠️ {name}：歌詞和現場對不起來，跳過")
+                report["missing"].append(seg.label)
+                continue
+            source, ratio = "whisper", 1.0
+            sub_lines = [SubLine(seg.start + t["start"], seg.start + t["end"], t["text"], anchored=True) for t in tsegs if t["text"]]
+            language = language or detect_language([type("L", (), {"text": t["text"]})() for t in tsegs])
+        if source != "whisper" and ratio < 0.15:
+            log(f"  ⚠️ {name}：只有 {ratio:.0%} 的句子直接對上，時間可能不太準")
+            report["warnings"].append(f"{seg.label} 對齊可能不準")
+        song = SongSubtitles(
+            label=seg.label, title=seg.title, source=source, language=language,
+            start=seg.start, end=seg.end, lines=sub_lines, anchored_ratio=round(ratio, 3),
+        )
+        translate(song)
+        store.put(song)
+        store.save()  # 每首做完就存，取消時已完成的會保留
+        src_name = {"file": "你的歌詞檔", "lrclib": "LRCLIB", "whisper": "Whisper 聽寫"}[source]
+        log(f"  {name}：{len(sub_lines)} 句（{src_name}，直接對上 {ratio:.0%}）" + ("，已翻譯" if song.translator else ""))
+        report["done"].append(seg.label)
+    progress(len(songs), len(songs), "完成")
+    return report

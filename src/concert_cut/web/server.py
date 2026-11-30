@@ -78,6 +78,14 @@ class RenderIn(BaseModel):
     indices: list[int] = Field(min_length=1)
     pad: float = Field(default=2.0, ge=0, le=30)
     copy_streams: bool = False
+    burn: bool = False
+
+
+class SubtitlesIn(BaseModel):
+    translator: Literal["auto", "claude", "deepl", "none"] = "auto"
+    labels: list[str] | None = None
+    redo: bool = False
+    whisper_fallback: bool = False
 
 
 class IdentifyIn(BaseModel):
@@ -259,7 +267,8 @@ def create_app(output_root: Path) -> FastAPI:
 
         def run(job: Job):
             outputs = pipeline.render(
-                project / "timeline.json", body.indices, pad=body.pad, copy=body.copy_streams, progress=job.progress
+                project / "timeline.json", body.indices, pad=body.pad, copy=body.copy_streams,
+                progress=job.progress, burn=body.burn,
             )
             return {"outputs": [str(p) for p in outputs]}
 
@@ -288,6 +297,26 @@ def create_app(output_root: Path) -> FastAPI:
         if job is None:
             raise HTTPException(404, "找不到這個工作")
         return job.snapshot()
+
+    @api.post("/projects/{name}/subtitles", status_code=202)
+    def start_subtitles(project: ProjectDir, body: SubtitlesIn) -> dict:
+        if not Path(Timeline.load(project / "timeline.json").source).is_file():
+            raise HTTPException(404, "原始影片不見了")
+
+        def run(job: Job):
+            return pipeline.make_subtitles(
+                project / "timeline.json", labels=body.labels, translator=body.translator,
+                whisper_fallback=body.whisper_fallback, redo=body.redo,
+                log=job.add_log, progress=job.progress,
+            )
+
+        return _start(jobs, "subtitles", run, project=project.name)
+
+    @api.get("/projects/{name}/subtitles")
+    def get_subtitles(project: ProjectDir) -> dict:
+        from ..subtitles import SubtitleStore
+
+        return {"songs": [s.to_dict() for s in SubtitleStore(project).songs]}
 
     @api.get("/jobs/current")
     def current_job() -> dict | None:

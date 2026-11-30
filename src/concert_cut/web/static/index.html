@@ -61,6 +61,7 @@
     <div class="stage">
       <div class="player">
         <video id="video" preload="metadata" playsinline></video>
+        <div class="sub-preview" id="sub-preview" hidden><div class="sub-o"></div><div class="sub-t"></div></div>
         <div class="player-missing" id="video-missing" hidden>找不到原始影片，可能被移動或刪除了。<br>時間軸仍可編輯，但無法播放和輸出。</div>
       </div>
       <aside class="seglist">
@@ -68,6 +69,7 @@
           <div class="counts" id="counts"></div>
           <div class="head-actions">
             <button class="btn tool" id="identify-btn" title="用 Shazam 和歌單填入歌名">🎵 辨識歌名</button>
+            <button class="btn tool" id="subs-btn" title="抓歌詞、對齊現場版、翻成中文">📝 歌詞字幕</button>
             <label class="check small"><input type="checkbox" id="check-all-songs"> 全選歌曲</label>
           </div>
         </div>
@@ -108,6 +110,7 @@
         <span id="render-label"></span>
       </div>
       <label class="pad">前後多留 <input type="number" id="pad" value="2" min="0" max="30" step="0.5"> 秒</label>
+      <label class="check small" title="把歌詞字幕畫進影片（不勾的話只輸出 .srt 字幕檔）"><input type="checkbox" id="burn-check"> 燒進字幕</label>
       <button class="btn ghost" id="reveal-btn">打開輸出資料夾</button>
       <button class="btn primary" id="render-btn">輸出</button>
     </footer>
@@ -143,6 +146,28 @@
       <div class="dialog-actions">
         <button class="btn ghost" id="identify-cancel">取消</button>
         <button class="btn primary" id="identify-start">開始辨識</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 歌詞字幕 -->
+  <div class="overlay" id="subs-dialog" hidden>
+    <div class="job-card">
+      <h2>產生歌詞字幕</h2>
+      <p class="hint">幫有歌名的歌抓歌詞、用 Whisper 對齊現場版的時間，再翻成中文（原文在上、中文在下；中文歌不翻）。每首約 30 秒～1 分鐘。</p>
+      <label class="field-label" for="subs-translator">翻譯</label>
+      <select id="subs-translator" class="wide-select">
+        <option value="auto">自動（有 Claude Code 就用，其次 DeepL）</option>
+        <option value="claude">Claude Code（用你的 Claude 訂閱）</option>
+        <option value="deepl">DeepL（需設定 DEEPL_API_KEY）</option>
+        <option value="none">不翻譯，只要原文</option>
+      </select>
+      <label class="check small"><input type="checkbox" id="subs-redo"> 已經有字幕的歌也重新產生</label>
+      <label class="check small"><input type="checkbox" id="subs-whisper"> 找不到歌詞時，直接用 Whisper 聽寫當字幕（準確度差）</label>
+      <p class="hint">找不到歌詞的歌：把歌詞存成專案資料夾裡的 <code>lyrics/song_01.lrc</code>（或 .txt、或用歌名當檔名）再試一次。</p>
+      <div class="dialog-actions">
+        <button class="btn ghost" id="subs-cancel">取消</button>
+        <button class="btn primary" id="subs-start">開始</button>
       </div>
     </div>
   </div>

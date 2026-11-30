@@ -314,6 +314,15 @@ def _norm_name(s: str) -> str:
     return "".join(ch for ch in unicodedata.normalize("NFKC", s).lower() if ch.isalnum())
 
 
+def cached_aliases(artist: str, cache_dir: Path = CACHE_DIR) -> list[str]:
+    """歌詞快取裡存的這位歌手的各種寫法；沒有快取就只有原本的名字。"""
+    path = cache_dir / f"{_norm_name(artist) or 'unknown'}.json"
+    try:
+        return json.loads(path.read_text(encoding="utf-8")).get("aliases") or [artist]
+    except Exception:
+        return [artist]
+
+
 class LyricsLibrary:
     """一位歌手的 {歌名: 歌詞}，存在 ~/.cache/concert-cut/lyrics/ 下，避免每次重抓。"""
 

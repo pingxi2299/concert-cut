@@ -15,6 +15,8 @@ const S = {
   pps: 1,              // 每秒幾像素
   fitPps: 1,
   rendering: false,
+  subSongs: [],        // 每首歌的字幕資訊
+  subLines: [],        // 所有字幕句子（依時間排序），預覽用
   follow: true,        // 播放時時間軸是否跟著播放頭捲動（使用者自己捲動時會暫停）
 };
 const KIND_ZH = { song: "歌曲", mc: "MC", other: "其他" };
@@ -226,6 +228,75 @@ async function followAnalyzeJob(job) {
 }
 
 // ============================================================
+// 歌詞字幕
+// ============================================================
+async function loadSubtitles() {
+  const data = await api(`/api/projects/${encodeURIComponent(S.name)}/subtitles`).catch(() => ({ songs: [] }));
+  S.subSongs = data.songs || [];
+  S.subLines = S.subSongs.flatMap((s) => s.lines).sort((a, b) => a.start - b.start);
+}
+
+function subtitleFor(seg) {
+  return S.subSongs.find((s) => {
+    const overlap = Math.min(s.end, seg.end) - Math.max(s.start, seg.start);
+    return overlap > 0.5 * Math.min(s.end - s.start, seg.end - seg.start);
+  });
+}
+
+function updateSubPreview(t) {
+  const box = $("sub-preview");
+  // 二分搜尋：最後一句開始時間 <= t 的
+  let lo = 0, hi = S.subLines.length - 1, found = null;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (S.subLines[mid].start <= t) { found = S.subLines[mid]; lo = mid + 1; } else hi = mid - 1;
+  }
+  if (!found || t > found.end) { box.hidden = true; return; }
+  box.querySelector(".sub-o").textContent = found.text;
+  box.querySelector(".sub-t").textContent = found.translation || "";
+  box.hidden = false;
+}
+
+function openSubsDialog() {
+  $("subs-dialog").hidden = false;
+}
+
+async function startSubtitles() {
+  $("subs-dialog").hidden = true;
+  if (!(await save())) return;
+  try {
+    const job = await api(`/api/projects/${encodeURIComponent(S.name)}/subtitles`, {
+      method: "POST",
+      body: JSON.stringify({
+        translator: $("subs-translator").value,
+        redo: $("subs-redo").checked,
+        whisper_fallback: $("subs-whisper").checked,
+      }),
+    });
+    await followSubtitlesJob(job);
+  } catch (e) {
+    toast(e.message, "error");
+  }
+}
+
+async function followSubtitlesJob(job) {
+  const final = await followJobOverlay(job, "產生歌詞字幕中…", "產生字幕失敗");
+  if (S.name === job.project) {
+    await loadSubtitles();
+    renderRows();
+    updateSubPreview(video.currentTime || 0);
+  }
+  if (final.status === "cancelled") return toast("已取消。已經做好的字幕有保留");
+  if (final.status !== "done") return;
+  const r = final.result || {};
+  const parts = [`完成 ${r.done.length} 首`];
+  if (r.skipped.length) parts.push(`略過 ${r.skipped.length} 首（已經有字幕）`);
+  if (r.missing.length) parts.push(`${r.missing.length} 首找不到歌詞`);
+  if (!r.translator) parts.push("沒有翻譯");
+  toast(parts.join("，"), r.missing.length ? "" : "ok");
+}
+
+// ============================================================
 // 辨識歌名
 // ============================================================
 function openIdentifyDialog() {
@@ -312,6 +383,7 @@ async function openProject(name) {
   S.undo = [];
   markSaved();
   S.scores = await api(`/api/projects/${encodeURIComponent(name)}/scores`).catch(() => null);
+  await loadSubtitles();
 
   $("home").hidden = true;
   $("editor").hidden = false;
@@ -504,7 +576,7 @@ async function renderSelected() {
   try {
     const job = await api(`/api/projects/${encodeURIComponent(S.name)}/render`, {
       method: "POST",
-      body: JSON.stringify({ indices, pad: parseFloat($("pad").value) || 0 }),
+      body: JSON.stringify({ indices, pad: parseFloat($("pad").value) || 0, burn: $("burn-check").checked }),
     });
     await followRenderJob(job);
   } catch (e) {
@@ -603,6 +675,17 @@ function renderRows() {
             textContent: { shazam: "Shazam", lyrics: "歌詞", setlist: "歌單", manual: "手動" }[s.source],
             title: "歌名來源",
           }) : null,
+          (() => {
+            if (s.kind !== "song") return null;
+            const sub = subtitleFor(s);
+            if (!sub) return null;
+            const weak = sub.source !== "whisper" && sub.anchored_ratio < 0.15;
+            return el("span", {
+              class: `badge subs${weak ? " weak" : ""}`,
+              textContent: weak ? "字幕（可能不準）" : "字幕",
+              title: `${sub.lines.length} 句，直接對上 ${Math.round(sub.anchored_ratio * 100)}%` + (sub.translator ? "，已翻譯" : ""),
+            });
+          })(),
           outputs[i] ? el("span", { class: "done", textContent: "✓ 已輸出" }) : null,
         ),
       );
@@ -712,6 +795,7 @@ function updatePlayhead() {
   const t = video.currentTime || 0;
   $("playhead").style.left = `${t * S.pps}px`;
   $("clock").textContent = fmt(t, true);
+  updateSubPreview(t);
 }
 
 function setFollow(on) {
@@ -821,6 +905,9 @@ function bind() {
   $("id-online").addEventListener("change", identifyReady);
   $("job-close").addEventListener("click", () => ($("job-overlay").hidden = true));
   $("identify-btn").addEventListener("click", openIdentifyDialog);
+  $("subs-btn").addEventListener("click", openSubsDialog);
+  $("subs-cancel").addEventListener("click", () => ($("subs-dialog").hidden = true));
+  $("subs-start").addEventListener("click", startSubtitles);
   $("identify-cancel").addEventListener("click", () => ($("identify-dialog").hidden = true));
   $("identify-start").addEventListener("click", startIdentify);
 
@@ -986,6 +1073,7 @@ async function resumeJob() {
   if (job.kind === "analyze") followAnalyzeJob(job);
   else if (job.kind === "render") followRenderJob(job);
   else if (job.kind === "identify") followIdentifyJob(job);
+  else if (job.kind === "subtitles") followSubtitlesJob(job);
 }
 
 bind();

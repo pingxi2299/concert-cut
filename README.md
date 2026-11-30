@@ -2,7 +2,7 @@
 
 自動剪輯演唱會影片的命令列工具：把一支自己拍的長錄影，自動分成歌曲與談話，輸出整首歌、精華片段與雙語字幕。
 
-> 🚧 開發中：v0.2 已可用（自動分段、辨識歌名、輸出整首歌）。完整規格見 [SPEC.md](SPEC.md)。
+> 🚧 開發中：v0.3 已可用（自動分段、辨識歌名、歌詞字幕、輸出整首歌）。完整規格見 [SPEC.md](SPEC.md)。
 
 ## 需求
 
@@ -30,7 +30,8 @@ uv run concert-cut ui
 1. 選影片、填**歌手／團體（必填）**，按「開始分析」（有進度條）；可以順便貼上歌單或可能會唱的歌
 2. 在時間軸上檢查分段：點一下跳到那裡播放，拖曳邊界調整，改類型、填歌名
 3. 按「🎵 辨識歌名」：先用 Shazam 聽，認不出來的再照順序從歌單填入
-4. 勾選要輸出的段落，按「輸出」（檔名會用歌名）
+4. 按「📝 歌詞字幕」：抓歌詞、對齊現場版、翻成中文；播放時影片上會直接預覽字幕
+5. 勾選要輸出的段落，按「輸出」（檔名會用歌名；有字幕會一起輸出 .srt，勾「燒進字幕」會畫進影片）
 
 | 快捷鍵 | 功能 |
 |---|---|
@@ -60,8 +61,11 @@ uv run concert-cut analyze 演唱會.mp4 --artist DAY6
 # 3.（可選）重新辨識歌名，或補上歌單
 uv run concert-cut identify output/演唱會 --setlist setlist.txt
 
-# 4. 輸出每首完整歌曲到 output/演唱會/songs/
-uv run concert-cut render output/演唱會
+# 4.（可選）產生歌詞字幕：對齊現場版、翻成中文
+uv run concert-cut subtitles output/演唱會
+
+# 5. 輸出每首完整歌曲到 output/演唱會/songs/（有字幕會一起輸出 .srt；--burn 燒進影片）
+uv run concert-cut render output/演唱會 --burn
 
 # 4.（可選）跟手動標註的標準答案比對準確度
 uv run concert-cut eval output/演唱會 eval/ground_truth/演唱會.json
@@ -90,6 +94,16 @@ uv run concert-cut analyze 演唱會.mp4 --no-online
   - **翻唱**：寫成「歌名 - 原唱」（例如 `Butterfly - Loveholics`），會用原唱去找歌詞，認出來後顯示「原唱 Loveholics」。原唱建議用英文名寫，資料庫比較常用英文名。
 - **你手動輸入的歌名永遠不會被覆蓋。**歌名旁邊會標示來源：Shazam／歌單／手動。
 
+### 歌詞字幕
+
+1. **歌詞來源**：專案資料夾 `lyrics/` 裡你放的檔案（`song_01.lrc`、`.txt` 或用歌名當檔名）→ LRCLIB（優先有時間戳記的版本）→ 都沒有時可選擇直接用 Whisper 聽寫（`--whisper-fallback`，準確度差）
+2. **對齊現場版**：Whisper 聽出整首歌每個字的時間，每句歌詞找最像的位置當錨點，再算出「現場時間 = a × 錄音室時間 + b」，沒對到的句子用公式推算（現場前奏長短、速度快慢都會考慮）
+3. **翻譯**（台灣繁體中文，中文歌不翻）：
+   - **Claude Code**（預設）：呼叫已登入的 `claude -p`，用你的 Claude 訂閱方案額度（官方支援的 headless 用法；訂閱方案從每月的 Agent SDK 額度扣）
+   - **DeepL**：設定環境變數 `DEEPL_API_KEY`（免費方案每月 50 萬字）
+   - 都沒有就只有原文
+4. **輸出**：雙語 `.srt`（原文在上、中文在下）跟影片放在一起；`--burn` 會把字幕畫進影片。因為 Homebrew 的 ffmpeg 沒有字幕濾鏡，燒字幕是用 Pillow 畫成圖片再疊上去，不需要特別編譯 ffmpeg。可以用環境變數 `CONCERT_CUT_FONT` 指定字型。
+
 ### 目前限制
 
 - 兩首歌之間沒有停頓（直接接下一首）時，會被當成同一首。
@@ -99,8 +113,7 @@ uv run concert-cut analyze 演唱會.mp4 --no-online
 ### 規劃中
 
 ```bash
-concert-cut render --burn                               # v0.3 歌詞字幕、v0.5 MC 字幕
-# v0.4 廣角／特寫與穩定、v0.6 精華候選（網頁介面）
+# v0.4 廣角／特寫與穩定、v0.5 MC 字幕、v0.6 精華候選（網頁介面）
 ```
 
 ## 連網功能

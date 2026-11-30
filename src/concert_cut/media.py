@@ -32,6 +32,14 @@ class VideoInfo:
     color_primaries: str | None
     color_transfer: str | None
     color_space: str | None
+    rotation: int = 0
+
+    @property
+    def display_size(self) -> tuple[int, int]:
+        """畫面實際顯示的寬高（手機影片常常是橫的畫面加上旋轉標記）。"""
+        if abs(self.rotation) % 180 == 90:
+            return self.height, self.width
+        return self.width, self.height
 
     @property
     def is_10bit(self) -> bool:
@@ -66,7 +74,21 @@ def probe(path: Path) -> VideoInfo:
         color_primaries=video.get("color_primaries"),
         color_transfer=video.get("color_transfer"),
         color_space=video.get("color_space"),
+        rotation=_rotation(video),
     )
+
+
+def _rotation(stream: dict) -> int:
+    for sd in stream.get("side_data_list", []) or []:
+        if "rotation" in sd:
+            try:
+                return int(float(sd["rotation"]))
+            except (TypeError, ValueError):
+                pass
+    try:
+        return int(stream.get("tags", {}).get("rotate", 0))
+    except (TypeError, ValueError):
+        return 0
 
 
 def load_audio(path: Path, sample_rate: int = 16000) -> np.ndarray:
@@ -91,6 +113,7 @@ def cut(
     end: float,
     info: VideoInfo,
     copy: bool = False,
+    overlay: Path | None = None,
 ) -> None:
     """剪出 [start, end] 這段。
 
@@ -99,7 +122,14 @@ def cut(
     """
     require_ffmpeg()
     dst.parent.mkdir(parents=True, exist_ok=True)
-    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{start:.3f}", "-i", str(src), "-t", f"{end - start:.3f}"]
+    if copy and overlay:
+        raise MediaError("燒字幕需要重新編碼，不能和快速模式（--copy）一起用")
+    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{start:.3f}", "-i", str(src)]
+    if overlay:
+        # 字幕圖片清單：用 concat 依時間排好，再疊到畫面上
+        cmd += ["-f", "concat", "-safe", "0", "-i", str(overlay)]
+        cmd += ["-filter_complex", "[0:v][1:v]overlay=0:0:format=auto:eof_action=pass[v]", "-map", "[v]", "-map", "0:a?"]
+    cmd += ["-t", f"{end - start:.3f}"]
     if copy:
         cmd += ["-c", "copy", "-avoid_negative_ts", "make_zero"]
     else:

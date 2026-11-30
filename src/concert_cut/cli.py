@@ -117,8 +117,28 @@ def cmd_render(args: argparse.Namespace) -> int:
         print("時間軸裡沒有歌曲，沒有東西可以輸出。", file=sys.stderr)
         return 1
     print(f"🎞️  輸出 {len(tl.songs())} 首歌{'（快速模式：起點對齊關鍵影格）' if args.copy else ''}……")
-    outputs = pipeline.render(tl_path, pad=args.pad, copy=args.copy, progress=_bar)
+    if args.burn and args.copy:
+        print("❌ 燒字幕需要重新編碼，不能和 --copy 一起用", file=sys.stderr)
+        return 2
+    outputs = pipeline.render(tl_path, pad=args.pad, copy=args.copy, progress=_bar, burn=args.burn)
     print(f"✅ 完成，輸出在：{outputs[0].parent}")
+    return 0
+
+
+def cmd_subtitles(args: argparse.Namespace) -> int:
+    tl_path = _resolve_timeline(Path(args.timeline).expanduser())
+    print("📝 產生歌詞字幕（每首歌要用 Whisper 聽寫，約 30 秒～1 分鐘）……")
+    report = pipeline.make_subtitles(
+        tl_path,
+        labels=args.songs or None,
+        translator=args.translator,
+        whisper_fallback=args.whisper_fallback,
+        redo=args.redo,
+        log=lambda m: print(f"   {m}"),
+        progress=_bar,
+    )
+    print(f"\n✅ 完成 {len(report['done'])} 首" + (f"，缺歌詞 {len(report['missing'])} 首" if report["missing"] else ""))
+    print("   執行 concert-cut render 時會一起輸出 .srt；加 --burn 會把字幕燒進影片。")
     return 0
 
 
@@ -175,7 +195,17 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("timeline", help="timeline.json 或它所在的資料夾")
     r.add_argument("--pad", type=float, default=2.0, help="每首歌前後多留幾秒（預設 2）")
     r.add_argument("--copy", action="store_true", help="不重新編碼（很快，但起點可能差幾秒）")
+    r.add_argument("--burn", action="store_true", help="把歌詞字幕燒進影片（需先執行 subtitles）")
     r.set_defaults(func=cmd_render)
+
+    s = sub.add_parser("subtitles", help="產生歌詞字幕（對齊現場版、翻譯成中文）")
+    s.add_argument("timeline", help="timeline.json 或它所在的資料夾")
+    s.add_argument("--songs", nargs="*", help="只做這幾首（例如 song_01 song_03）；不給就全部")
+    s.add_argument("--translator", choices=["auto", "claude", "deepl", "none"], default="auto",
+                   help="翻譯：auto（預設，有 Claude Code 就用，其次 DeepL）、claude、deepl、none")
+    s.add_argument("--whisper-fallback", action="store_true", help="找不到歌詞時，直接用 Whisper 聽寫內容當字幕（準確度差）")
+    s.add_argument("--redo", action="store_true", help="已經有字幕的歌也重新產生")
+    s.set_defaults(func=cmd_subtitles)
 
     e = sub.add_parser("eval", help="跟標準答案比對")
     e.add_argument("timeline", help="timeline.json 或它所在的資料夾")
