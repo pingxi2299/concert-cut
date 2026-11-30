@@ -47,17 +47,52 @@ def cmd_analyze(args: argparse.Namespace) -> int:
         reclassify=args.reclassify,
         log=lambda m: print(f"   {m}"),
         progress=_bar,
+        setlist_text=_read_setlist(args.setlist),
+        online=not args.no_online,
+        artist=args.artist,
     )
     tl = Timeline.load(tl_path)
     print()
     for seg in tl.segments:
         mark = "🎵" if seg.kind == "song" else "🎤" if seg.kind == "mc" else "  "
+        name = f"  {seg.title}" + (f" — {seg.artist}" if seg.artist else "") if seg.title else ""
         print(
             f"{mark} {seg.label:<10} {format_time(seg.start):>9} – {format_time(seg.end):<9}"
-            f" ({seg.duration / 60:4.1f} 分) {KIND_ZH[seg.kind]}"
+            f" ({seg.duration / 60:4.1f} 分) {KIND_ZH[seg.kind]}{name}"
         )
     print(f"\n✅ 偵測到 {len(tl.songs())} 首歌，時間軸存在：{tl_path}")
     print("   可以直接修改 timeline.json，或執行 concert-cut ui 用網頁修改。")
+    return 0
+
+
+def _read_setlist(path: str | None) -> str | None:
+    if not path:
+        return None
+    p = Path(path).expanduser()
+    if not p.is_file():
+        raise media.MediaError(f"找不到歌單檔：{p}")
+    return p.read_text(encoding="utf-8")
+
+
+def cmd_identify(args: argparse.Namespace) -> int:
+    tl_path = _resolve_timeline(Path(args.timeline).expanduser())
+    report = pipeline.identify(
+        tl_path,
+        setlist_text=_read_setlist(args.setlist),
+        online=not args.no_online,
+        overwrite=args.overwrite,
+        log=lambda m: print(f"   {m}"),
+        progress=_bar,
+        artist=args.artist,
+    )
+    tl = Timeline.load(tl_path)
+    print()
+    for seg in tl.songs():
+        src = {"shazam": "Shazam", "lyrics": "歌詞", "setlist": "歌單", "manual": "手動"}.get(seg.title_source or "", "")
+        name = (seg.title or "（沒有歌名）") + (f" — {seg.artist}" if seg.artist else "")
+        print(f"🎵 {seg.label:<10} {format_time(seg.start):>9}  {name}  {f'[{src}]' if src else ''}")
+    if report.get("missing"):
+        print(f"\n💡 還有 {len(report['missing'])} 首沒有歌名：可以用 --setlist 提供歌單，或在 concert-cut ui 裡直接輸入。")
     return 0
 
 
@@ -96,6 +131,9 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("video", help="影片檔")
     a.add_argument("-o", "--output", default="output", help="輸出資料夾（預設 output/）")
     a.add_argument("--reclassify", action="store_true", help="忽略快取，重跑音訊模型")
+    a.add_argument("--setlist", help="歌單檔（每行一首），用來填入 Shazam 認不出來的歌名")
+    a.add_argument("--no-online", action="store_true", help="不連網（不使用 Shazam 和歌詞比對）")
+    a.add_argument("--artist", help="歌手／團體名稱：用歌詞比對辨識歌名（現場版比 Shazam 準）")
     d = SegmentParams()
     a.add_argument("--music-threshold", type=float, default=d.music_threshold, help="音樂分數門檻")
     a.add_argument("--speech-threshold", type=float, default=d.speech_threshold, help="講話分數門檻")
@@ -106,6 +144,14 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--max-extend", type=float, default=d.max_extend, help="前奏／尾奏最多往外補幾秒（0 = 不補）")
     a.add_argument("--min-run", type=float, default=d.min_run, help="短於此秒數的片段併入鄰居")
     a.set_defaults(func=cmd_analyze)
+
+    i = sub.add_parser("identify", help="辨識歌名（Shazam → 歌單）")
+    i.add_argument("timeline", help="timeline.json 或它所在的資料夾")
+    i.add_argument("--setlist", help="歌單檔（每行一首）；沒給時沿用專案裡上次存的 setlist.txt")
+    i.add_argument("--no-online", action="store_true", help="不連網，只用歌單")
+    i.add_argument("--artist", help="歌手／團體名稱：用歌詞比對辨識；沒給時沿用專案上次存的")
+    i.add_argument("--overwrite", action="store_true", help="重新辨識之前自動填入的歌名（手動輸入的永遠保留）")
+    i.set_defaults(func=cmd_identify)
 
     r = sub.add_parser("render", help="依 timeline.json 輸出整首歌")
     r.add_argument("timeline", help="timeline.json 或它所在的資料夾")

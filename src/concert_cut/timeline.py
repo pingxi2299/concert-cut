@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Literal
 
 Kind = Literal["song", "mc", "other"]
+TitleSource = Literal["shazam", "lyrics", "setlist", "manual"]
 SCHEMA_VERSION = 1
 
 
@@ -17,7 +18,9 @@ class Segment:
     start: float  # 秒
     end: float  # 秒
     label: str = ""  # 例如 song_01、mc_01
-    title: str | None = None  # 歌名（v0.2 起填入）
+    title: str | None = None  # 歌名
+    artist: str | None = None  # 歌手（Shazam 辨識到時填入）
+    title_source: TitleSource | None = None  # 歌名從哪來：shazam / lyrics / setlist / manual
 
     @property
     def duration(self) -> float:
@@ -73,6 +76,8 @@ class Timeline:
                 end=parse_time(s["end"] if "end" in s else s["end_hms"]),
                 label=s.get("label", ""),
                 title=s.get("title"),
+                artist=s.get("artist"),
+                title_source=s.get("title_source"),
             )
             for s in data["segments"]
         ]

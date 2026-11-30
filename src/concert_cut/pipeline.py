@@ -40,8 +40,11 @@ def analyze(
     reclassify: bool = False,
     log: Log = _noop_log,
     progress: Progress = _noop_progress,
+    setlist_text: str | None = None,
+    online: bool = True,
+    artist: str | None = None,
 ) -> Path:
-    """分析影片並寫出 timeline.json，回傳它的路徑。"""
+    """分析影片並寫出 timeline.json，接著辨識歌名，回傳 timeline.json 的路徑。"""
     video = video.expanduser().resolve()
     if not video.exists():
         raise media.MediaError(f"找不到影片：{video}")
@@ -81,7 +84,77 @@ def analyze(
         shutil.copy(tl_path, tl_path.with_suffix(".json.bak"))
         log("舊的 timeline.json 已備份成 timeline.json.bak")
     tl.save(tl_path)
+    identify(tl_path, setlist_text=setlist_text, online=online, artist=artist, log=log, progress=progress)
     return tl_path
+
+
+def load_meta(project: Path) -> dict:
+    """專案的其他資訊（目前只有歌手），存在 project.json。"""
+    path = project / "project.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def save_meta(project: Path, **values) -> None:
+    meta = load_meta(project)
+    meta.update(values)
+    (project / "project.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def identify(
+    timeline_path: Path,
+    setlist_text: str | None = None,
+    online: bool = True,
+    overwrite: bool = False,
+    log: Log = _noop_log,
+    progress: Progress = _noop_progress,
+    artist: str | None = None,
+) -> dict:
+    """辨識歌名並存回 timeline.json。
+
+    歌單會存成專案資料夾裡的 setlist.txt、歌手存在 project.json；沒給時沿用上次存的。
+    """
+    from .songid import ShazamRecognizer, identify as run_identify, parse_setlist
+
+    setlist_path = timeline_path.parent / "setlist.txt"
+    if setlist_text is not None:
+        setlist_path.write_text(setlist_text.strip() + "\n" if setlist_text.strip() else "", encoding="utf-8")
+    elif setlist_path.exists():
+        setlist_text = setlist_path.read_text(encoding="utf-8")
+    setlist = parse_setlist(setlist_text) if setlist_text else []
+    if artist is not None:
+        save_meta(timeline_path.parent, artist=artist.strip())
+    artist = (artist if artist is not None else load_meta(timeline_path.parent).get("artist", "")).strip()
+
+    tl = Timeline.load(timeline_path)
+    if not tl.songs():
+        return {"total": 0, "missing": []}
+    if not online and not setlist:
+        log("沒有連網也沒有歌單：跳過歌名辨識")
+        return {"total": len(tl.songs()), "missing": [s.label for s in tl.songs() if not s.title], "skipped": True}
+
+    recognizer = ShazamRecognizer() if online else None
+    lyrics = None
+    if online and artist:
+        from .lyricsid import LyricsRecognizer
+
+        try:
+            lyrics = LyricsRecognizer(artist, log=log, progress=progress)
+        except Exception as exc:  # 抓不到歌詞清單：跳過這一步，不影響其他方法
+            log(f"⚠️ 抓不到 {artist} 的歌詞（{exc}），跳過歌詞比對")
+    try:
+        report = run_identify(
+            tl, setlist or None, recognizer, overwrite=overwrite, lyrics_recognizer=lyrics, log=log, progress=progress
+        )
+    finally:
+        if recognizer is not None:
+            recognizer.close()
+    tl.save(timeline_path)
+    if report.missing and not setlist:
+        tip = "提供歌單（每行一首）就能自動填上歌名"
+        if not artist:
+            tip += "；或告訴我歌手是誰，可以用歌詞比對"
+        log(f"💡 有 {len(report.missing)} 首認不出來。{tip}。")
+    return report.to_dict()
 
 
 def render(

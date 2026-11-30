@@ -2,7 +2,7 @@
 
 自動剪輯演唱會影片的命令列工具：把一支自己拍的長錄影，自動分成歌曲與談話，輸出整首歌、精華片段與雙語字幕。
 
-> 🚧 開發中：v0.1 已可用（自動分段 + 輸出整首歌）。完整規格見 [SPEC.md](SPEC.md)。
+> 🚧 開發中：v0.2 已可用（自動分段、辨識歌名、輸出整首歌）。完整規格見 [SPEC.md](SPEC.md)。
 
 ## 需求
 
@@ -27,9 +27,10 @@ uv run concert-cut ui
 
 會自動用瀏覽器打開 `http://127.0.0.1:8765/`（只在本機，不會連到外部）：
 
-1. 按「選擇影片…」或貼上路徑，開始分析（有進度條）
+1. 按「選擇影片…」或貼上路徑，開始分析（有進度條）；可以順便貼上歌單
 2. 在時間軸上檢查分段：點一下跳到那裡播放，拖曳邊界調整，改類型、填歌名
-3. 勾選要輸出的段落，按「輸出」
+3. 按「🎵 辨識歌名」：先用 Shazam 聽，認不出來的再照順序從歌單填入
+4. 勾選要輸出的段落，按「輸出」（檔名會用歌名）
 
 | 快捷鍵 | 功能 |
 |---|---|
@@ -55,11 +56,18 @@ uv run concert-cut analyze 演唱會.mp4
 
 # 2.（可選）用 concert-cut ui 或直接改 timeline.json 修正時間或分類
 
-# 3. 輸出每首完整歌曲到 output/演唱會/songs/
+# 3.（可選）重新辨識歌名，或補上歌單
+uv run concert-cut identify output/演唱會 --setlist setlist.txt
+
+# 4. 輸出每首完整歌曲到 output/演唱會/songs/
 uv run concert-cut render output/演唱會
 
 # 4.（可選）跟手動標註的標準答案比對準確度
 uv run concert-cut eval output/演唱會 eval/ground_truth/演唱會.json
+
+# 分析時就帶上歌單；或完全不連網
+uv run concert-cut analyze 演唱會.mp4 --artist DAY6 --setlist setlist.txt
+uv run concert-cut analyze 演唱會.mp4 --no-online
 ```
 
 - 第一次執行 `analyze` 會下載音訊模型（約 350MB）。
@@ -68,15 +76,24 @@ uv run concert-cut eval output/演唱會 eval/ground_truth/演唱會.json
 - 每首歌前後預設多留 2 秒（`--pad`）。
 - 標準答案格式見 [eval/ground_truth/example.json](eval/ground_truth/example.json)。
 
+### 辨識歌名
+
+順序是 **Shazam → 歌詞比對 → 歌單 → 保留 song_01**：
+
+- **Shazam**：每首歌取中段 3 個 12 秒片段，多數決。只送出音訊指紋，不會上傳音訊。現場錄音（尖叫、回授、現場版編曲）常常認不出來。
+- **歌詞比對**（填了歌手才會用）：從 iTunes 取得歌手的歌曲清單、從 LRCLIB 抓歌詞（快取在 `~/.cache/concert-cut/lyrics/`），再用 Whisper 在本機聽出每首歌的兩段歌詞來比對。現場版編曲不同但歌詞一樣，所以通常比 Shazam 準。第一次會下載 Whisper 模型（約 1.6GB），每首歌約需 20–60 秒。
+- **歌單**：純文字，每行一首、照演出順序（可以有 `1.` 之類的編號，`#` 開頭是註解）。Shazam 認出且對得上歌單的歌會當「錨點」，錨點之間的歌數一致才依序填入，所以偵測漏一首只會影響那一段。
+- **你手動輸入的歌名永遠不會被覆蓋。**歌名旁邊會標示來源：Shazam／歌單／手動。
+
 ### 目前限制
 
 - 兩首歌之間沒有停頓（直接接下一首）時，會被當成同一首。
 - 偵測邊界大約有 1–2 秒誤差。
+- Shazam 是非官方 API，可能隨時失效或被暫時擋掉；失效時仍可只用歌單。
 
 ### 規劃中
 
 ```bash
-concert-cut analyze 演唱會.mp4 --setlist setlist.txt   # v0.2 辨識歌名
 concert-cut render --burn                               # v0.3 歌詞字幕、v0.5 MC 字幕
 # v0.4 廣角／特寫與穩定、v0.6 精華候選（網頁介面）
 ```

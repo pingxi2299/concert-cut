@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -73,7 +74,7 @@ def load_audio(path: Path, sample_rate: int = 16000) -> np.ndarray:
     require_ffmpeg()
     out = subprocess.run(
         [
-            "ffmpeg", "-v", "error", "-i", str(path),
+            "ffmpeg", "-nostdin", "-v", "error", "-i", str(path),
             "-vn", "-ac", "1", "-ar", str(sample_rate), "-f", "f32le", "-",
         ],
         capture_output=True,
@@ -98,7 +99,7 @@ def cut(
     """
     require_ffmpeg()
     dst.parent.mkdir(parents=True, exist_ok=True)
-    cmd = ["ffmpeg", "-v", "error", "-y", "-ss", f"{start:.3f}", "-i", str(src), "-t", f"{end - start:.3f}"]
+    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{start:.3f}", "-i", str(src), "-t", f"{end - start:.3f}"]
     if copy:
         cmd += ["-c", "copy", "-avoid_negative_ts", "make_zero"]
     else:
@@ -117,3 +118,23 @@ def cut(
     out = subprocess.run(cmd, capture_output=True, text=True)
     if out.returncode != 0:
         raise MediaError(f"輸出 {dst.name} 失敗：{out.stderr.strip()}")
+
+
+def extract_wav(path: Path, start: float, duration: float, sample_rate: int = 16000) -> bytes:
+    """取出一小段音訊，回傳單聲道 WAV 檔的內容（給 Shazam 用）。
+
+    要先寫進暫存檔：直接輸出到管線時 ffmpeg 無法回填 WAV 標頭的長度，Shazam 會讀不了。
+    """
+    require_ffmpeg()
+    with tempfile.TemporaryDirectory() as tmp:
+        dst = Path(tmp) / "clip.wav"
+        out = subprocess.run(
+            [
+                "ffmpeg", "-nostdin", "-v", "error", "-ss", f"{max(0.0, start):.3f}", "-i", str(path),
+                "-t", f"{duration:.3f}", "-vn", "-ac", "1", "-ar", str(sample_rate), str(dst),
+            ],
+            capture_output=True,
+        )
+        if out.returncode != 0 or not dst.exists():
+            raise MediaError(f"抽取音訊片段失敗：{out.stderr.decode(errors='replace').strip()}")
+        return dst.read_bytes()

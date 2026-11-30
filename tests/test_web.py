@@ -111,3 +111,29 @@ def test_render_rejects_bad_index(client):
 def test_analyze_missing_file(client):
     r = client.post("/api/analyze", json={"path": "/nope/missing.mp4"}, headers=H)
     assert r.status_code == 404
+
+
+def test_identify_with_setlist_offline(client):
+    r = client.post("/api/projects/show/identify", json={"setlist": "1. Alpha\n2. Beta", "online": False}, headers=H)
+    assert r.status_code == 202
+    job_id = r.json()["id"]
+    for _ in range(100):
+        job = client.get(f"/api/jobs/{job_id}").json()
+        if job["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert job["status"] == "done", job
+    data = client.get("/api/projects/show").json()
+    songs = [s for s in data["segments"] if s["kind"] == "song"]
+    assert [(s["title"], s["title_source"]) for s in songs] == [("Alpha", "setlist"), ("Beta", "setlist")]
+    assert "Alpha" in data["setlist"]
+
+
+def test_save_keeps_artist_and_source(client):
+    body = {"segments": [
+        {"kind": "song", "start": 0, "end": 5, "title": "X", "artist": "Y", "title_source": "manual"},
+        {"kind": "mc", "start": 5, "end": 12, "title": None, "artist": "ignored"},
+    ]}
+    segs = client.put("/api/projects/show/timeline", json=body, headers=H).json()["segments"]
+    assert (segs[0]["artist"], segs[0]["title_source"]) == ("Y", "manual")
+    assert segs[1]["artist"] is None

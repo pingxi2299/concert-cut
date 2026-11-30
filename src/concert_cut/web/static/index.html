@@ -29,6 +29,12 @@
         <button class="btn primary" type="submit" id="analyze-btn" disabled>開始分析</button>
       </form>
       <details class="advanced">
+        <summary>歌手與歌單（可選，幫助辨識歌名）</summary>
+        <p class="hint">填歌手：用歌詞比對認歌（現場版比 Shazam 準）。貼歌單：每行一首、照演出順序，認不出來的會依序填入。</p>
+        <input type="text" id="home-artist" class="wide" placeholder="歌手／團體，例如 DAY6" autocomplete="off">
+        <textarea id="home-setlist" rows="6" placeholder="Love wins all&#10;Shopper&#10;Holssi"></textarea>
+      </details>
+      <details class="advanced">
         <summary>進階設定</summary>
         <div class="adv-grid">
           <label>音樂門檻 <input type="number" id="p-music" step="0.05" min="0" max="1" value="0.4"></label>
@@ -37,6 +43,7 @@
           <label>最長歌曲（秒，超過就試著切開） <input type="number" id="p-maxsong" step="30" min="0" value="360"></label>
           <label>MC 中間可併入的空檔（秒） <input type="number" id="p-mcgap" step="5" min="0" value="30"></label>
           <label class="check"><input type="checkbox" id="p-reclassify"> 重跑音訊模型（忽略快取）</label>
+          <label class="check"><input type="checkbox" id="p-offline"> 不連網（不使用 Shazam 辨識歌名）</label>
         </div>
       </details>
     </section>
@@ -56,7 +63,10 @@
       <aside class="seglist">
         <div class="seglist-head">
           <div class="counts" id="counts"></div>
-          <label class="check small"><input type="checkbox" id="check-all-songs"> 全選歌曲</label>
+          <div class="head-actions">
+            <button class="btn tool" id="identify-btn" title="用 Shazam 和歌單填入歌名">🎵 辨識歌名</button>
+            <label class="check small"><input type="checkbox" id="check-all-songs"> 全選歌曲</label>
+          </div>
         </div>
         <ol id="rows"></ol>
       </aside>
@@ -109,6 +119,24 @@
       <div class="job-meta" id="job-meta"></div>
       <pre class="job-log" id="job-log"></pre>
       <button class="btn" id="job-close" hidden>關閉</button>
+    </div>
+  </div>
+
+  <!-- 辨識歌名 -->
+  <div class="overlay" id="identify-dialog" hidden>
+    <div class="job-card">
+      <h2>辨識歌名</h2>
+      <p class="hint">先用 Shazam 聽出歌名；認不出來的，再照順序從歌單填入。你手動輸入的歌名不會被覆蓋。</p>
+      <label class="field-label" for="artist-input">歌手／團體（可選，用歌詞比對辨識，現場版比 Shazam 準）</label>
+      <input type="text" id="artist-input" class="wide" placeholder="例如 DAY6、IU、告五人" autocomplete="off">
+      <label class="field-label" for="setlist-input">歌單（可選，每行一首，照演出順序）</label>
+      <textarea id="setlist-input" rows="10" placeholder="Love wins all&#10;Shopper&#10;Holssi"></textarea>
+      <label class="check small"><input type="checkbox" id="id-online" checked> 用 Shazam 辨識（需連網，只送出音訊指紋）</label>
+      <label class="check small"><input type="checkbox" id="id-overwrite"> 重新辨識之前自動填入的歌名</label>
+      <div class="dialog-actions">
+        <button class="btn ghost" id="identify-cancel">取消</button>
+        <button class="btn primary" id="identify-start">開始辨識</button>
+      </div>
     </div>
   </div>
 

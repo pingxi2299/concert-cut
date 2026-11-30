@@ -25,7 +25,8 @@ def test_roundtrip_and_labels(tmp_path):
     tl = Timeline(
         source="/x/concert.mp4",
         duration=500,
-        segments=[Segment("song", 0, 200), Segment("mc", 200, 300), Segment("song", 300, 500, title="Hello")],
+        segments=[Segment("song", 0, 200), Segment("mc", 200, 300),
+                  Segment("song", 300, 500, title="Hello", artist="IU", title_source="shazam")],
     )
     tl.assign_labels()
     assert [s.label for s in tl.segments] == ["song_01", "mc_01", "song_02"]
@@ -33,5 +34,6 @@ def test_roundtrip_and_labels(tmp_path):
     tl.save(path)
     loaded = Timeline.load(path)
     assert loaded.segments[2].title == "Hello"
+    assert (loaded.segments[2].artist, loaded.segments[2].title_source) == ("IU", "shazam")
     assert [(s.kind, s.start, s.end) for s in loaded.segments] == [(s.kind, s.start, s.end) for s in tl.segments]
     assert len(loaded.songs()) == 2

@@ -31,6 +31,8 @@ class SegmentIn(BaseModel):
     start: float = Field(ge=0)
     end: float = Field(gt=0)
     title: str | None = Field(default=None, max_length=200)
+    artist: str | None = Field(default=None, max_length=200)
+    title_source: Literal["shazam", "lyrics", "setlist", "manual"] | None = None
 
     @model_validator(mode="after")
     def _order(self) -> "SegmentIn":
@@ -58,12 +60,22 @@ class AnalyzeIn(BaseModel):
     min_song: float = Field(default=SegmentParams.min_song, ge=0)
     max_song: float = Field(default=SegmentParams.max_song, ge=0)
     max_mc_gap: float = Field(default=SegmentParams.max_mc_gap, ge=0)
+    setlist: str | None = Field(default=None, max_length=20000)
+    online: bool = True
+    artist: str | None = Field(default=None, max_length=200)
 
 
 class RenderIn(BaseModel):
     indices: list[int] = Field(min_length=1)
     pad: float = Field(default=2.0, ge=0, le=30)
     copy_streams: bool = False
+
+
+class IdentifyIn(BaseModel):
+    setlist: str | None = Field(default=None, max_length=20000)
+    online: bool = True
+    overwrite: bool = False
+    artist: str | None = Field(default=None, max_length=200)
 
 
 class ProjectSummary(BaseModel):
@@ -140,6 +152,9 @@ def create_app(output_root: Path) -> FastAPI:
         data["outputs"] = [
             output_path(project, tl, i).exists() for i in range(len(tl.segments))
         ]
+        setlist = project / "setlist.txt"
+        data["setlist"] = setlist.read_text(encoding="utf-8") if setlist.exists() else ""
+        data["artist"] = pipeline.load_meta(project).get("artist", "")
         return data
 
     @api.put("/projects/{name}/timeline")
@@ -152,7 +167,15 @@ def create_app(output_root: Path) -> FastAPI:
         tl = Timeline(
             source=old.source,
             duration=old.duration,
-            segments=[Segment(s.kind, s.start, s.end, title=(s.title or None)) for s in body.segments],
+            segments=[
+                Segment(
+                    s.kind, s.start, s.end,
+                    title=(s.title or None),
+                    artist=(s.artist or None) if s.title else None,
+                    title_source=s.title_source if s.title else None,
+                )
+                for s in body.segments
+            ],
         )
         tl.assign_labels()
         tl.save(path)
@@ -208,7 +231,8 @@ def create_app(output_root: Path) -> FastAPI:
                 job.done, job.total, job.label = d, t, label
 
             tl_path = pipeline.analyze(
-                video, output_root, params, reclassify=body.reclassify, log=job.log.append, progress=progress
+                video, output_root, params, reclassify=body.reclassify, log=job.log.append, progress=progress,
+                setlist_text=body.setlist, online=body.online, artist=body.artist,
             )
             return {"project": tl_path.parent.name}
 
@@ -232,6 +256,22 @@ def create_app(output_root: Path) -> FastAPI:
             return {"outputs": [str(p) for p in outputs]}
 
         return _start(jobs, "render", run, project=project.name)
+
+    @api.post("/projects/{name}/identify", status_code=202)
+    def start_identify(project: ProjectDir, body: IdentifyIn) -> dict:
+        if not Path(Timeline.load(project / "timeline.json").source).is_file():
+            raise HTTPException(404, "原始影片不見了")
+
+        def run(job: Job):
+            def progress(d, t, label=""):
+                job.done, job.total, job.label = d, t, label
+
+            return pipeline.identify(
+                project / "timeline.json", setlist_text=body.setlist, online=body.online,
+                overwrite=body.overwrite, log=job.log.append, progress=progress, artist=body.artist,
+            )
+
+        return _start(jobs, "identify", run, project=project.name)
 
     @api.get("/jobs/current")
     def current_job() -> dict | None:

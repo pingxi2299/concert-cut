@@ -144,6 +144,9 @@ async function startAnalyze(path) {
     min_song: parseFloat($("p-minsong").value),
     max_song: parseFloat($("p-maxsong").value),
     max_mc_gap: parseFloat($("p-mcgap").value),
+    setlist: $("home-setlist").value.trim() || null,
+    artist: $("home-artist").value.trim() || null,
+    online: !$("p-offline").checked,
   };
   try {
     const job = await api("/api/analyze", { method: "POST", body: JSON.stringify(body) });
@@ -153,11 +156,13 @@ async function startAnalyze(path) {
   }
 }
 
-async function followAnalyzeJob(job) {
+// 顯示工作進度視窗，等工作結束；失敗時把錯誤留在視窗上
+async function followJobOverlay(job, title, failTitle) {
   const overlay = $("job-overlay");
   overlay.hidden = false;
   $("job-close").hidden = true;
-  $("job-title").textContent = `分析中：${job.project || ""}`;
+  $("job-title").textContent = title;
+  $("job-fill").style.width = "0";
   document.querySelector(".eq").classList.remove("stopped");
   const final = await pollJob(job.id, (j) => {
     const { done, total, label } = j.progress;
@@ -168,6 +173,17 @@ async function followAnalyzeJob(job) {
   document.querySelector(".eq").classList.add("stopped");
   if (final.status === "done") {
     overlay.hidden = true;
+  } else {
+    $("job-title").textContent = failTitle;
+    $("job-meta").textContent = final.error;
+    $("job-close").hidden = false;
+  }
+  return final;
+}
+
+async function followAnalyzeJob(job) {
+  const final = await followJobOverlay(job, `分析中：${job.project || ""}`, "分析失敗");
+  if (final.status === "done") {
     await loadProjects();
     const target = final.result.project;
     if (currentRoute === target) {
@@ -175,10 +191,56 @@ async function followAnalyzeJob(job) {
     } else {
       location.hash = `#/p/${encodeURIComponent(target)}`;
     }
+  }
+}
+
+// ============================================================
+// 辨識歌名
+// ============================================================
+function openIdentifyDialog() {
+  $("setlist-input").value = S.project?.setlist || "";
+  $("artist-input").value = S.project?.artist || "";
+  $("identify-dialog").hidden = false;
+  $("setlist-input").focus();
+}
+
+async function startIdentify() {
+  $("identify-dialog").hidden = true;
+  if (!(await save())) return;
+  try {
+    const job = await api(`/api/projects/${encodeURIComponent(S.name)}/identify`, {
+      method: "POST",
+      body: JSON.stringify({
+        setlist: $("setlist-input").value,
+        online: $("id-online").checked,
+        overwrite: $("id-overwrite").checked,
+        artist: $("artist-input").value.trim(),
+      }),
+    });
+    await followIdentifyJob(job);
+  } catch (e) {
+    toast(e.message, "error");
+  }
+}
+
+async function followIdentifyJob(job) {
+  const final = await followJobOverlay(job, "辨識歌名中…", "辨識失敗");
+  if (final.status !== "done") return;
+  if (S.name === job.project) await openProject(S.name);
+  const r = final.result || {};
+  const parts = [];
+  if (r.shazam) parts.push(`Shazam 認出 ${r.shazam} 首`);
+  if (r.lyrics) parts.push(`歌詞比對認出 ${r.lyrics} 首`);
+  if (r.setlist) parts.push(`歌單填入 ${r.setlist} 首`);
+  if (r.online_failed) parts.push("連不上 Shazam");
+  if (r.setlist_mismatch) parts.push("歌單和偵測到的歌有些對不上");
+  const missing = (r.missing || []).length;
+  if (missing) {
+    toast(`${parts.join("，") || "沒有新認出的歌"}。還有 ${missing} 首沒有歌名`, "", {
+      label: "貼上歌單", fn: openIdentifyDialog,
+    });
   } else {
-    $("job-title").textContent = "分析失敗";
-    $("job-meta").textContent = final.error;
-    $("job-close").hidden = false;
+    toast(`${parts.join("，") || "完成"}，每首歌都有歌名了`, "ok");
   }
 }
 
@@ -198,6 +260,7 @@ async function openProject(name) {
   S.project = data;
   S.segs = data.segments.map((s) => ({
     kind: s.kind, start: s.start, end: s.end, title: s.title || "", label: s.label, exp: s.kind === "song",
+    artist: s.artist || "", source: s.title_source || null,
   }));
   S.selected = -1;
   S.undo = [];
@@ -366,7 +429,10 @@ async function save() {
     const data = await api(`/api/projects/${encodeURIComponent(S.name)}/timeline`, {
       method: "PUT",
       body: JSON.stringify({
-        segments: S.segs.map((s) => ({ kind: s.kind, start: s.start, end: s.end, title: s.title || null })),
+        segments: S.segs.map((s) => ({
+          kind: s.kind, start: s.start, end: s.end, title: s.title || null,
+          artist: s.artist || null, title_source: s.title ? s.source : null,
+        })),
       }),
     });
     S.project = data;
@@ -454,7 +520,12 @@ function renderRows() {
         value: s.title,
         placeholder: s.kind === "song" ? "歌名" : "",
         onclick: (e) => e.stopPropagation(),
-        onchange: (e) => mutate(() => (S.segs[i].title = e.target.value.trim())),
+        onchange: (e) => mutate(() => {
+          const seg = S.segs[i];
+          seg.title = e.target.value.trim();
+          seg.source = seg.title ? "manual" : null;
+          seg.artist = "";
+        }),
         onkeydown: (e) => { if (e.key === "Enter" || e.key === "Escape") e.target.blur(); },
       });
       const exp = el("input", {
@@ -477,6 +548,12 @@ function renderRows() {
         el("div", { class: "line2" },
           el("span", { textContent: `${fmt(s.start, true)} – ${fmt(s.end, true)}` }),
           el("span", { textContent: `${((s.end - s.start) / 60).toFixed(1)} 分` }),
+          s.artist ? el("span", { class: "artist", textContent: s.artist, title: s.artist }) : null,
+          s.title && s.source ? el("span", {
+            class: `badge src-${s.source}`,
+            textContent: { shazam: "Shazam", lyrics: "歌詞", setlist: "歌單", manual: "手動" }[s.source],
+            title: "歌名來源",
+          }) : null,
           outputs[i] ? el("span", { class: "done", textContent: "✓ 已輸出" }) : null,
         ),
       );
@@ -495,6 +572,8 @@ function renderCounts() {
     el("b", { textContent: n.mc }), " 段 MC · ",
     el("b", { textContent: n.other }), " 段其他",
   );
+  const unnamed = S.segs.filter((s) => s.kind === "song" && !s.title).length;
+  if (unnamed) c.append(" · ", el("span", { class: "warn", textContent: `${unnamed} 首沒歌名` }));
   $("render-btn").textContent = exp ? `輸出 ${exp} 段` : "輸出";
   const songs = S.segs.filter((s) => s.kind === "song");
   const all = $("check-all-songs");
@@ -688,6 +767,9 @@ function bind() {
     if (p) startAnalyze(p);
   });
   $("job-close").addEventListener("click", () => ($("job-overlay").hidden = true));
+  $("identify-btn").addEventListener("click", openIdentifyDialog);
+  $("identify-cancel").addEventListener("click", () => ($("identify-dialog").hidden = true));
+  $("identify-start").addEventListener("click", startIdentify);
 
   $("play-btn").addEventListener("click", togglePlay);
   $("split-btn").addEventListener("click", splitAtPlayhead);
@@ -850,6 +932,7 @@ async function resumeJob() {
   if (!job || job.status !== "running") return;
   if (job.kind === "analyze") followAnalyzeJob(job);
   else if (job.kind === "render") followRenderJob(job);
+  else if (job.kind === "identify") followIdentifyJob(job);
 }
 
 bind();
