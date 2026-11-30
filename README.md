@@ -77,8 +77,8 @@ uv run concert-cut eval output/演唱會 eval/ground_truth/演唱會.json
 
 ```bash
 concert-cut analyze 演唱會.mp4 --setlist setlist.txt   # v0.2 辨識歌名
-concert-cut review                                      # v0.3 挑精華
-concert-cut render --burn                               # v0.5 字幕
+concert-cut render --burn                               # v0.3 歌詞字幕、v0.5 MC 字幕
+# v0.4 廣角／特寫與穩定、v0.6 精華候選（網頁介面）
 ```
 
 ## 連網功能
