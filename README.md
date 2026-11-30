@@ -2,7 +2,7 @@
 
 自動剪輯演唱會影片的命令列工具：把一支自己拍的長錄影，自動分成歌曲與談話，輸出整首歌、精華片段與雙語字幕。
 
-> 🚧 開發中（目前目標：v0.1）。完整規格見 [SPEC.md](SPEC.md)。
+> 🚧 開發中：v0.1 已可用（自動分段 + 輸出整首歌）。完整規格見 [SPEC.md](SPEC.md)。
 
 ## 需求
 
@@ -10,12 +10,75 @@
 - [ffmpeg](https://ffmpeg.org/)：`brew install ffmpeg`
 - [uv](https://docs.astral.sh/uv/)：`brew install uv`
 
-## 使用方式（規劃中）
+## 安裝
 
 ```bash
-concert-cut analyze 演唱會.mp4 --setlist setlist.txt
-concert-cut review
-concert-cut render --burn
+git clone <repo> && cd concert-cut
+uv sync
+```
+
+## 使用方式
+
+### 網頁介面（推薦）
+
+```bash
+uv run concert-cut ui
+```
+
+會自動用瀏覽器打開 `http://127.0.0.1:8765/`（只在本機，不會連到外部）：
+
+1. 按「選擇影片…」或貼上路徑，開始分析（有進度條）
+2. 在時間軸上檢查分段：點一下跳到那裡播放，拖曳邊界調整，改類型、填歌名
+3. 勾選要輸出的段落，按「輸出」
+
+| 快捷鍵 | 功能 |
+|---|---|
+| 空白鍵 | 播放／暫停 |
+| ← → | 倒退／快轉 5 秒（加 Shift 為 1 秒） |
+| ↑ ↓ | 上一段／下一段 |
+| S | 在播放位置切開 |
+| M | 和下一段合併 |
+| [ ] | 把選取段落的開始／結束設成播放位置 |
+| 1 2 3 | 改成 歌曲／MC／其他 |
+| ⌘Z / ⌘S | 復原／儲存 |
+| ⌘＋滾輪 | 縮放時間軸 |
+| 滾輪／觸控板 | 左右捲動時間軸（播放中捲動會暫停跟隨，按「回到播放位置」恢復） |
+| 拖曳播放頭 | 在時間軸上按住左右拖，直接跳到想看的位置 |
+
+iPhone 拍的 HEVC 影片請用 Safari 或新版 Chrome 播放。
+
+### 命令列
+
+```bash
+# 1. 分析：自動分成 歌曲 / MC / 其他，產生 output/演唱會/timeline.json
+uv run concert-cut analyze 演唱會.mp4
+
+# 2.（可選）用 concert-cut ui 或直接改 timeline.json 修正時間或分類
+
+# 3. 輸出每首完整歌曲到 output/演唱會/songs/
+uv run concert-cut render output/演唱會
+
+# 4.（可選）跟手動標註的標準答案比對準確度
+uv run concert-cut eval output/演唱會 eval/ground_truth/演唱會.json
+```
+
+- 第一次執行 `analyze` 會下載音訊模型（約 350MB）。
+- 音訊分析結果會快取；只調整分段參數（如 `--music-threshold`、`--min-song`）時不會重跑模型。
+- `render` 預設用 M2 硬體編碼器輸出 HEVC，保留 10-bit / HDR；加 `--copy` 可以更快，但起點會對齊到關鍵影格。
+- 每首歌前後預設多留 2 秒（`--pad`）。
+- 標準答案格式見 [eval/ground_truth/example.json](eval/ground_truth/example.json)。
+
+### 目前限制
+
+- 兩首歌之間沒有停頓（直接接下一首）時，會被當成同一首。
+- 偵測邊界大約有 1–2 秒誤差。
+
+### 規劃中
+
+```bash
+concert-cut analyze 演唱會.mp4 --setlist setlist.txt   # v0.2 辨識歌名
+concert-cut review                                      # v0.3 挑精華
+concert-cut render --burn                               # v0.5 字幕
 ```
 
 ## 連網功能

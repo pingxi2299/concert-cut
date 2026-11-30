@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>concert-cut</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23141519'/><path d='M9 22V10l7 6 7-6v12' stroke='%23ff5c93' stroke-width='3' fill='none' stroke-linejoin='round'/></svg>">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#" id="brand"><span class="brand-mark"></span>concert-cut</a>
+    <select id="project-select" aria-label="切換專案" hidden></select>
+    <div class="topbar-spacer"></div>
+    <button class="btn ghost" id="new-btn" hidden>＋ 新的影片</button>
+  </header>
+
+  <!-- 首頁：選影片 -->
+  <main id="home" class="home">
+    <section class="home-card">
+      <h1>把演唱會錄影<br>自動分成一首一首</h1>
+      <p class="sub">選一支自己拍的錄影，工具會聽出哪裡是歌曲、哪裡是 MC，你再微調、輸出。</p>
+      <div class="pick-row">
+        <button class="btn primary big" id="pick-btn">選擇影片…</button>
+        <span class="or">或貼上路徑</span>
+      </div>
+      <form id="analyze-form" class="path-row">
+        <input id="path-input" type="text" placeholder="/Users/你/Movies/演唱會.mov" autocomplete="off" spellcheck="false">
+        <button class="btn primary" type="submit" id="analyze-btn" disabled>開始分析</button>
+      </form>
+      <details class="advanced">
+        <summary>進階設定</summary>
+        <div class="adv-grid">
+          <label>音樂門檻 <input type="number" id="p-music" step="0.05" min="0" max="1" value="0.4"></label>
+          <label>講話門檻 <input type="number" id="p-speech" step="0.05" min="0" max="1" value="0.35"></label>
+          <label>最短歌曲（秒） <input type="number" id="p-minsong" step="5" min="0" value="60"></label>
+          <label>最長歌曲（秒，超過就試著切開） <input type="number" id="p-maxsong" step="30" min="0" value="360"></label>
+          <label>MC 中間可併入的空檔（秒） <input type="number" id="p-mcgap" step="5" min="0" value="30"></label>
+          <label class="check"><input type="checkbox" id="p-reclassify"> 重跑音訊模型（忽略快取）</label>
+        </div>
+      </details>
+    </section>
+    <section class="recent" id="recent" hidden>
+      <h2>最近的專案</h2>
+      <ul id="recent-list"></ul>
+    </section>
+  </main>
+
+  <!-- 編輯器 -->
+  <main id="editor" class="editor" hidden>
+    <div class="stage">
+      <div class="player">
+        <video id="video" preload="metadata" playsinline></video>
+        <div class="player-missing" id="video-missing" hidden>找不到原始影片，可能被移動或刪除了。<br>時間軸仍可編輯，但無法播放和輸出。</div>
+      </div>
+      <aside class="seglist">
+        <div class="seglist-head">
+          <div class="counts" id="counts"></div>
+          <label class="check small"><input type="checkbox" id="check-all-songs"> 全選歌曲</label>
+        </div>
+        <ol id="rows"></ol>
+      </aside>
+    </div>
+
+    <section class="timeline">
+      <div class="tl-toolbar">
+        <button class="icon-btn" id="play-btn" title="播放／暫停（空白鍵）">▶</button>
+        <span class="clock" id="clock">00:00.0</span>
+        <span class="tl-sep"></span>
+        <button class="btn tool" id="split-btn" title="在播放位置切開（S）">切開 <kbd>S</kbd></button>
+        <button class="btn tool" id="merge-btn" title="把選取的段落和下一段合併（M）">合併下一段 <kbd>M</kbd></button>
+        <button class="btn tool" id="setstart-btn" title="把選取段落的開始設成播放位置（[）">設開始 <kbd>[</kbd></button>
+        <button class="btn tool" id="setend-btn" title="把選取段落的結束設成播放位置（]）">設結束 <kbd>]</kbd></button>
+        <button class="btn tool" id="undo-btn" title="復原（⌘Z）">復原</button>
+        <div class="tl-spacer"></div>
+        <button class="btn tool follow" id="follow-btn" hidden title="時間軸恢復跟著播放位置捲動">⟲ 回到播放位置</button>
+        <label class="zoom">縮放 <input type="range" id="zoom" min="0" max="100" value="0"></label>
+        <span class="legend"><i class="k-song"></i>歌曲 <i class="k-mc"></i>MC <i class="k-other"></i>其他 <i class="k-line-music"></i>音樂分數 <i class="k-line-speech"></i>講話分數</span>
+      </div>
+      <div class="tl-scroll" id="tl-scroll">
+        <div class="tl-inner" id="tl-inner">
+          <div class="tl-lane" id="lane"></div>
+          <div class="playhead" id="playhead"></div>
+        </div>
+        <canvas class="tl-canvas" id="tl-canvas"></canvas>
+      </div>
+    </section>
+
+    <footer class="actionbar">
+      <span class="save-state" id="save-state"></span>
+      <button class="btn" id="save-btn" disabled>儲存 <kbd>⌘S</kbd></button>
+      <div class="ab-spacer"></div>
+      <div class="render-progress" id="render-progress" hidden>
+        <div class="bar"><div class="bar-fill" id="render-fill"></div></div>
+        <span id="render-label"></span>
+      </div>
+      <label class="pad">前後多留 <input type="number" id="pad" value="2" min="0" max="30" step="0.5"> 秒</label>
+      <button class="btn ghost" id="reveal-btn">打開輸出資料夾</button>
+      <button class="btn primary" id="render-btn">輸出</button>
+    </footer>
+  </main>
+
+  <!-- 分析中 -->
+  <div class="overlay" id="job-overlay" hidden>
+    <div class="job-card">
+      <div class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+      <h2 id="job-title">分析中…</h2>
+      <div class="bar"><div class="bar-fill" id="job-fill"></div></div>
+      <div class="job-meta" id="job-meta"></div>
+      <pre class="job-log" id="job-log"></pre>
+      <button class="btn" id="job-close" hidden>關閉</button>
+    </div>
+  </div>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
