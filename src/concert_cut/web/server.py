@@ -1,6 +1,7 @@
 """本機網頁介面的後端。只聽 127.0.0.1。"""
 
 
+import json
 import subprocess
 import sys
 import threading
@@ -79,6 +80,11 @@ class RenderIn(BaseModel):
     pad: float = Field(default=2.0, ge=0, le=30)
     copy_streams: bool = False
     burn: bool = False
+    export_dir: str | None = Field(default=None, max_length=1000)
+
+
+class ExportDirIn(BaseModel):
+    export_dir: str = Field(min_length=1, max_length=1000)
 
 
 class SubtitlesIn(BaseModel):
@@ -113,11 +119,21 @@ class RevealIn(BaseModel):
 # ---------- App ----------
 
 
-def create_app(output_root: Path) -> FastAPI:
-    output_root = output_root.expanduser().resolve()
-    output_root.mkdir(parents=True, exist_ok=True)
+def _abs(path: str) -> Path:
+    return Path(path).expanduser().resolve()
+
+
+def create_app(output_root: Path, ask_export_dir: bool = False) -> FastAPI:
+    """output_root：專案（分析結果、時間軸、字幕）存放的地方。
+
+    ask_export_dir=False（命令列 `concert-cut ui`）：影片輸出到專案資料夾裡。
+    ask_export_dir=True（Mac App）：專案資料由 App 自己保管，每場第一次輸出時才請使用者選輸出資料夾，之後記住。
+    """
+    base_root = output_root.expanduser().resolve()
+    base_root.mkdir(parents=True, exist_ok=True)
     jobs = JobManager()
     app = FastAPI(title="concert-cut", docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.jobs = jobs  # 桌面 App 關視窗前要知道有沒有工作在跑
 
     @app.middleware("http")
     async def local_only(request: Request, call_next):
@@ -130,9 +146,20 @@ def create_app(output_root: Path) -> FastAPI:
             return JSONResponse({"detail": "缺少必要標頭"}, status_code=403)
         return await call_next(request)
 
+    def root() -> Path:
+        return base_root
+
+    def export_dir(project: Path) -> Path | None:
+        """這場的輸出資料夾：使用者選過就用那個；命令列模式預設是專案資料夾；App 模式還沒選時是 None。"""
+        saved = pipeline.load_meta(project).get("export_dir")
+        if saved:
+            return Path(saved)
+        return None if ask_export_dir else project
+
     def project_path(name: str) -> Path:
-        path = (output_root / name).resolve()
-        if path.parent != output_root or not (path / "timeline.json").is_file():
+        base = root()
+        path = (base / name).resolve()
+        if path.parent != base or not (path / "timeline.json").is_file():
             raise HTTPException(404, f"找不到專案：{name}")
         return path
 
@@ -143,7 +170,7 @@ def create_app(output_root: Path) -> FastAPI:
     @api.get("/projects")
     def list_projects() -> list[ProjectSummary]:
         out = []
-        for tl_path in output_root.glob("*/timeline.json"):
+        for tl_path in base_root.glob("*/timeline.json"):
             try:
                 tl = Timeline.load(tl_path)
             except Exception:
@@ -167,8 +194,10 @@ def create_app(output_root: Path) -> FastAPI:
         data = tl.to_dict()
         data["name"] = project.name
         data["source_exists"] = Path(tl.source).is_file()
+        dest = export_dir(project)
+        data["export_dir"] = str(dest) if dest else None
         data["outputs"] = [
-            output_path(project, tl, i).exists() for i in range(len(tl.segments))
+            bool(dest) and output_path(dest, tl, i).exists() for i in range(len(tl.segments))
         ]
         setlist = project / "setlist.txt"
         data["setlist"] = setlist.read_text(encoding="utf-8") if setlist.exists() else ""
@@ -236,6 +265,7 @@ def create_app(output_root: Path) -> FastAPI:
 
     @api.post("/analyze", status_code=202)
     def start_analyze(body: AnalyzeIn) -> dict:
+        base = root()
         video = Path(body.path).expanduser()
         if not video.is_file():
             raise HTTPException(404, f"找不到影片：{video}")
@@ -249,7 +279,7 @@ def create_app(output_root: Path) -> FastAPI:
 
         def run(job: Job):
             tl_path = pipeline.analyze(
-                video, output_root, params, reclassify=body.reclassify, log=job.add_log, progress=job.progress,
+                video, base, params, reclassify=body.reclassify, log=job.add_log, progress=job.progress,
                 setlist_text=body.setlist, online=body.online, artist=body.artist,
                 setlist_ordered=body.setlist_ordered,
             )
@@ -264,11 +294,16 @@ def create_app(output_root: Path) -> FastAPI:
             raise HTTPException(422, "段落編號超出範圍")
         if not Path(tl.source).is_file():
             raise HTTPException(404, "原始影片不見了")
+        if body.export_dir:
+            set_export_dir(project, ExportDirIn(export_dir=body.export_dir))
+        dest = export_dir(project)
+        if dest is None:
+            raise HTTPException(422, "請先選擇這場要輸出到哪個資料夾")
 
         def run(job: Job):
             outputs = pipeline.render(
                 project / "timeline.json", body.indices, pad=body.pad, copy=body.copy_streams,
-                progress=job.progress, burn=body.burn,
+                progress=job.progress, burn=body.burn, export_dir=dest,
             )
             return {"outputs": [str(p) for p in outputs]}
 
@@ -318,6 +353,26 @@ def create_app(output_root: Path) -> FastAPI:
 
         return {"songs": [s.to_dict() for s in SubtitleStore(project).songs]}
 
+    @api.put("/projects/{name}/export-dir")
+    def set_export_dir(project: ProjectDir, body: ExportDirIn) -> dict:
+        """這場演唱會的輸出資料夾（每場各自記住）。"""
+        dest = _abs(body.export_dir)
+        try:
+            dest.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise HTTPException(422, f"沒辦法使用這個資料夾：{exc}") from exc
+        pipeline.save_meta(project, export_dir=str(dest))
+        return {"export_dir": str(dest)}
+
+    @api.post("/pick-folder")
+    def pick_folder() -> dict:
+        """在 Mac 上跳出系統的「選擇資料夾」視窗（瀏覽器模式用；App 模式由原生視窗處理）。"""
+        if sys.platform != "darwin":
+            raise HTTPException(501, "只有 macOS 支援選擇視窗")
+        script = 'POSIX path of (choose folder with prompt "選擇這場要輸出到哪個資料夾")'
+        out = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
+        return {"path": out.stdout.strip() if out.returncode == 0 else None}
+
     @api.get("/jobs/current")
     def current_job() -> dict | None:
         job = jobs.running
@@ -332,11 +387,14 @@ def create_app(output_root: Path) -> FastAPI:
 
     @api.post("/projects/{name}/reveal")
     def reveal(project: ProjectDir, body: Annotated[RevealIn, Body()]) -> dict:
-        target = project
+        dest = export_dir(project)
+        if dest is None or not dest.is_dir():
+            raise HTTPException(404, "這場還沒有輸出過")
+        target = dest
         if body.index is not None:
             tl = Timeline.load(project / "timeline.json")
-            if 0 <= body.index < len(tl.segments) and output_path(project, tl, body.index).exists():
-                target = output_path(project, tl, body.index)
+            if 0 <= body.index < len(tl.segments) and output_path(dest, tl, body.index).exists():
+                target = output_path(dest, tl, body.index)
         if sys.platform == "darwin":
             subprocess.run(["open", "-R", str(target)], check=False)
         return {"path": str(target)}

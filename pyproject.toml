@@ -1,6 +1,6 @@
 [project]
 name = "concert-cut"
-version = "0.1.0"
+version = "0.3.0"
 description = "Automatically cut long concert recordings into full songs, highlights and bilingual subtitles"
 readme = "README.md"
 authors = [
@@ -13,6 +13,7 @@ dependencies = [
     "mlx-whisper>=0.4.3",
     "numpy>=2.5.5",
     "pillow>=13.0.0",
+    "pywebview>=6.2.1",
     "shazamio>=0.9.0",
     "torch>=2.15.0",
     "transformers>=5.24.1",
@@ -30,5 +31,6 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "httpx>=0.29.0",
+    "pyinstaller>=6.22.3",
     "pytest>=9.2.0",
 ]

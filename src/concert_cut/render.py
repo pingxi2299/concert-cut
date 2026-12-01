@@ -40,8 +40,12 @@ def render_segments(
     copy: bool = False,
     progress=None,
     burn: bool = False,
+    export_dir: Path | None = None,
 ) -> list[Path]:
-    """輸出指定段落；有歌詞字幕時，旁邊一起放 .srt，burn=True 時把字幕燒進畫面。"""
+    """輸出指定段落；有歌詞字幕時，旁邊一起放 .srt，burn=True 時把字幕燒進畫面。
+
+    out_dir 是專案資料夾（讀字幕用），影片放到 export_dir（沒給就放專案資料夾）。
+    """
     import tempfile
 
     from .subtitles import SubtitleStore, to_srt
@@ -52,7 +56,7 @@ def render_segments(
     outputs: list[Path] = []
     for n, i in enumerate(indices, start=1):
         seg = timeline.segments[i]
-        dst = output_path(out_dir, timeline, i)
+        dst = output_path(export_dir or out_dir, timeline, i)
         if progress:
             progress(n - 1, len(indices), dst.name)
         start = max(0.0, seg.start - pad)

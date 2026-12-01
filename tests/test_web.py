@@ -44,7 +44,7 @@ def test_list_and_get(client):
 
 def test_frontend_served(client):
     r = client.get("/")
-    assert r.status_code == 200 and "concert-cut" in r.text
+    assert r.status_code == 200 and "Concert Cut" in r.text
     assert client.get("/app.js").status_code == 200
 
 
@@ -183,3 +183,91 @@ def test_job_cancel():
 
 def test_cancel_endpoint(client):
     assert client.post("/api/jobs/nope/cancel", headers=H).status_code == 404
+
+
+
+def _wait(client, job_id):
+    for _ in range(100):
+        job = client.get(f"/api/jobs/{job_id}").json()
+        if job["status"] != "running":
+            return job
+        time.sleep(0.1)
+    return job
+
+
+def test_cli_mode_exports_into_project(client, tmp_path):
+    assert client.get("/api/projects/show").json()["export_dir"] == str(tmp_path / "out" / "show")
+
+
+def test_app_mode_asks_export_dir_per_project(tmp_path, video):
+    """App 模式：專案資料由 App 保管；每場第一次輸出時才選資料夾，之後記住。"""
+    for name in ("show", "encore"):
+        tl = Timeline(source=str(video), duration=12.0, segments=[Segment("song", 0, 5)])
+        tl.assign_labels()
+        tl.save(tmp_path / "support" / name / "timeline.json")
+    app = TestClient(create_app(tmp_path / "support", ask_export_dir=True))
+    assert app.get("/api/projects/show").json()["export_dir"] is None
+    # 還沒選資料夾就輸出：要求先選
+    r = app.post("/api/projects/show/render", json={"indices": [0], "copy_streams": True, "pad": 0}, headers=H)
+    assert r.status_code == 422
+    assert app.post("/api/projects/show/reveal", json={}, headers=H).status_code == 404
+
+    seoul = tmp_path / "Movies" / "Seoul D1"
+    r = app.post(
+        "/api/projects/show/render",
+        json={"indices": [0], "copy_streams": True, "pad": 0, "export_dir": str(seoul)},
+        headers=H,
+    )
+    job = _wait(app, r.json()["id"])
+    assert job["status"] == "done", job
+    assert (seoul / "songs" / "01_song_01.mp4").is_file()
+    assert not (tmp_path / "support" / "show" / "songs").exists()  # 影片不會放進 App 的資料夾
+    data = app.get("/api/projects/show").json()
+    assert data["export_dir"] == str(seoul.resolve()) and data["outputs"] == [True]
+
+    # 另一場各自選、各自記住
+    taipei = tmp_path / "Movies" / "Taipei"
+    assert app.put("/api/projects/encore/export-dir", json={"export_dir": str(taipei)}, headers=H).status_code == 200
+    assert app.get("/api/projects/encore").json()["export_dir"] == str(taipei.resolve())
+    assert app.get("/api/projects/show").json()["export_dir"] == str(seoul.resolve())
+    # 重新打開 App 也記得
+    again = TestClient(create_app(tmp_path / "support", ask_export_dir=True))
+    assert again.get("/api/projects/show").json()["export_dir"] == str(seoul.resolve())
+
+
+def test_migrate_old_workspace(tmp_path):
+    """舊版 App 選過的存放資料夾：專案資料搬進 App，輸出資料夾仍指向原處。"""
+    import json
+
+    from concert_cut.app import migrate_old_workspace
+
+    old = tmp_path / "drive" / "剪輯素材"
+    proj = old / "IMG_0197"
+    Timeline(source="/x.mov", duration=10.0, segments=[Segment("song", 0, 10)]).save(proj / "timeline.json")
+    (proj / "project.json").write_text(json.dumps({"artist": "DAY6"}), encoding="utf-8")
+    (proj / "songs").mkdir()
+    (proj / "songs" / "01_x.mp4").write_bytes(b"video")
+    support = tmp_path / "support"
+    support.mkdir()
+    (support / "settings.json").write_text(json.dumps({"output_dir": str(old)}), encoding="utf-8")
+
+    assert migrate_old_workspace(support, support / "projects") == ["IMG_0197"]
+    new = support / "projects" / "IMG_0197"
+    assert (new / "timeline.json").is_file() and not (new / "songs").exists()
+    meta = json.loads((new / "project.json").read_text(encoding="utf-8"))
+    assert meta == {"artist": "DAY6", "export_dir": str(proj)}
+    assert not (support / "settings.json").exists()
+    assert migrate_old_workspace(support, support / "projects") == []  # 只搬一次
+
+
+def test_migrate_without_outputs_asks_later(tmp_path):
+    import json
+
+    from concert_cut.app import migrate_old_workspace
+
+    old = tmp_path / "old"
+    Timeline(source="/x.mov", duration=10.0, segments=[]).save(old / "A" / "timeline.json")
+    (tmp_path / "settings.json").write_text(json.dumps({"output_dir": str(old)}), encoding="utf-8")
+    assert migrate_old_workspace(tmp_path, tmp_path / "projects") == ["A"]
+    meta = tmp_path / "projects" / "A" / "project.json"
+    assert "export_dir" not in (json.loads(meta.read_text(encoding="utf-8")) if meta.exists() else {})

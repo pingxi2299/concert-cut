@@ -115,7 +115,7 @@ function showHome() {
   $("project-select").hidden = true;
   video.removeAttribute("src");
   video.load();
-  document.title = "concert-cut";
+  document.title = "Concert Cut";
 }
 
 // 首頁：影片路徑和歌手都填了（或勾了不連網）才能開始分析
@@ -126,9 +126,19 @@ function homeReady() {
   return !$("analyze-btn").disabled;
 }
 
+// 選檔案／資料夾：App 裡用原生 Finder 視窗，瀏覽器裡請後端跳出系統視窗
+const nativeApi = () => (window.pywebview && window.pywebview.api) || null;
+
+async function choosePath(kind) {
+  const n = nativeApi();
+  if (n) return kind === "folder" ? await n.pick_folder() : await n.pick_video();
+  const r = await api(kind === "folder" ? "/api/pick-folder" : "/api/pick", { method: "POST" });
+  return r.path;
+}
+
 async function pickFile() {
   try {
-    const { path } = await api("/api/pick", { method: "POST" });
+    const path = await choosePath("video");
     if (path) {
       $("path-input").value = path;
       if (homeReady()) startAnalyze(path);
@@ -388,12 +398,13 @@ async function openProject(name) {
   $("home").hidden = true;
   $("editor").hidden = false;
   $("new-btn").hidden = false;
-  document.title = `${name} · concert-cut`;
+  document.title = `${name} · Concert Cut`;
   await loadProjects();
 
   $("video-missing").hidden = data.source_exists;
   video.hidden = !data.source_exists;
   $("render-btn").disabled = !data.source_exists;
+  renderExportDest();
   if (data.source_exists) video.src = `/api/projects/${encodeURIComponent(name)}/video`;
 
   requestAnimationFrame(() => {
@@ -574,6 +585,8 @@ async function renderSelected() {
   if (!indices.length) return toast("沒有勾選任何段落");
   if (!(await save())) return;
   try {
+    // 這場第一次輸出：先問要放哪裡（之後記住，可以按「更改…」換）
+    if (!S.project.export_dir && !(await chooseExportDir())) return;
     const job = await api(`/api/projects/${encodeURIComponent(S.name)}/render`, {
       method: "POST",
       body: JSON.stringify({ indices, pad: parseFloat($("pad").value) || 0, burn: $("burn-check").checked }),
@@ -607,6 +620,36 @@ async function followRenderJob(job) {
   } else {
     toast(`輸出失敗：${final.error}`, "error");
   }
+}
+
+// 每場演唱會各自記住輸出資料夾
+async function chooseExportDir() {
+  try {
+    const path = await choosePath("folder");
+    if (!path) return false;
+    const r = await api(`/api/projects/${encodeURIComponent(S.name)}/export-dir`, {
+      method: "PUT",
+      body: JSON.stringify({ export_dir: path }),
+    });
+    S.project.export_dir = r.export_dir;
+    const data = await api(`/api/projects/${encodeURIComponent(S.name)}`);
+    S.project.outputs = data.outputs;
+    renderExportDest();
+    renderRows();
+    return true;
+  } catch (e) {
+    toast(e.message, "error");
+    return false;
+  }
+}
+
+function renderExportDest() {
+  const dir = S.project?.export_dir;
+  const btn = $("reveal-btn");
+  btn.textContent = dir ? dir.replace(/\/+$/, "").split("/").pop() : "第一次輸出時選擇";
+  btn.title = dir ? `${dir}\n（點一下在 Finder 中打開）` : "";
+  btn.disabled = !dir;
+  $("export-dir-btn").textContent = dir ? "更改…" : "選擇…";
 }
 
 async function reveal(index) {
@@ -920,6 +963,7 @@ function bind() {
   $("save-btn").addEventListener("click", save);
   $("render-btn").addEventListener("click", renderSelected);
   $("reveal-btn").addEventListener("click", () => reveal(null));
+  $("export-dir-btn").addEventListener("click", chooseExportDir);
   $("zoom").addEventListener("input", (e) => applyZoom(parseInt(e.target.value, 10)));
   $("check-all-songs").addEventListener("change", (e) => {
     S.segs.forEach((s) => { if (s.kind === "song") s.exp = e.target.checked; });

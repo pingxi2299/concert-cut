@@ -1,6 +1,6 @@
 """concert-cut：自動剪輯演唱會影片。"""
 
-__version__ = "0.1.0"
+__version__ = "0.3.0"
 
 
 def main() -> None:

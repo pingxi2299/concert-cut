@@ -177,14 +177,20 @@ def render(
     copy: bool = False,
     progress: Progress = _noop_progress,
     burn: bool = False,
+    export_dir: Path | None = None,
 ) -> list[Path]:
-    """輸出指定段落（timeline.segments 的索引）；indices=None 時輸出全部歌曲。"""
+    """輸出指定段落（timeline.segments 的索引）；indices=None 時輸出全部歌曲。
+
+    export_dir：影片要放哪裡，預設是專案資料夾。
+    """
     from .render import render_segments
 
     tl = Timeline.load(timeline_path)
     if indices is None:
         indices = [i for i, s in enumerate(tl.segments) if s.kind == "song"]
-    return render_segments(tl, timeline_path.parent, indices, pad=pad, copy=copy, progress=progress, burn=burn)
+    return render_segments(
+        tl, timeline_path.parent, indices, pad=pad, copy=copy, progress=progress, burn=burn, export_dir=export_dir
+    )
 
 
 def make_subtitles(

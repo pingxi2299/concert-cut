@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>concert-cut</title>
+  <title>Concert Cut</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23141519'/><path d='M9 22V10l7 6 7-6v12' stroke='%23ff5c93' stroke-width='3' fill='none' stroke-linejoin='round'/></svg>">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="#" id="brand"><span class="brand-mark"></span>concert-cut</a>
+    <a class="brand" href="#" id="brand"><span class="brand-mark"></span>Concert Cut</a>
     <select id="project-select" aria-label="切換專案" hidden></select>
     <div class="topbar-spacer"></div>
     <button class="btn ghost" id="new-btn" hidden>＋ 新的影片</button>
@@ -111,7 +111,11 @@
       </div>
       <label class="pad">前後多留 <input type="number" id="pad" value="2" min="0" max="30" step="0.5"> 秒</label>
       <label class="check small" title="把歌詞字幕畫進影片（不勾的話只輸出 .srt 字幕檔）"><input type="checkbox" id="burn-check"> 燒進字幕</label>
-      <button class="btn ghost" id="reveal-btn">打開輸出資料夾</button>
+      <div class="export-dest" id="export-dest" title="這場的影片會輸出到這個資料夾">
+        <span class="dest-label">輸出到</span>
+        <button class="dest-path" id="reveal-btn" title="在 Finder 中打開">未選擇</button>
+        <button class="link-btn" id="export-dir-btn">更改…</button>
+      </div>
       <button class="btn primary" id="render-btn">輸出</button>
     </footer>
   </main>

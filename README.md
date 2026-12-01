@@ -4,7 +4,30 @@
 
 > 🚧 開發中：v0.3 已可用（自動分段、辨識歌名、歌詞字幕、輸出整首歌）。完整規格見 [SPEC.md](SPEC.md)。
 
-## 需求
+## 下載 Mac App（最簡單）
+
+到 [Releases](https://github.com/pingxi2299/concert-cut/releases) 下載 `Concert-Cut-<版本>-arm64.dmg`（Apple Silicon），打開後把 **Concert Cut** 拖到「應用程式」。
+
+> ⚠️ App 目前沒有 Apple 簽章。第一次打開會被擋下：到「系統設定 → 隱私權與安全性」，在下方找到 Concert Cut，按「**仍要打開**」。之後就能正常開啟。
+
+- 打開就能用，不用先設定。分析結果由 App 自己保管（`~/Library/Application Support/Concert Cut/projects/`）
+- 每場演唱會**第一次輸出時**才選影片要放哪個資料夾，之後會記住；要換的話按輸出按鈕旁的「更改…」
+- App 內建 ffmpeg，不需要另外安裝
+- 第一次分析、辨識歌名時會下載 AI 模型（音訊分類約 350MB、Whisper 約 1.6GB），之後就不用再下載
+- 翻譯要用 Claude Code 的話，需要先安裝並登入 Claude Code；或設定 DeepL 金鑰
+- 執行紀錄在 `~/Library/Logs/Concert Cut/concert-cut.log`
+
+### 自己打包 App
+
+```bash
+brew install ffmpeg dylibbundler
+uv sync
+./packaging/build_app.sh
+```
+
+會產生 `dist/Concert Cut.app` 和 `dist/Concert-Cut-<版本>-arm64.dmg`。內建的 ffmpeg 來自 Homebrew（GPL 授權），以原始執行檔加上函式庫的方式包進 App。
+
+## 需求（從原始碼執行）
 
 - macOS（Apple Silicon）
 - [ffmpeg](https://ffmpeg.org/)：`brew install ffmpeg`
